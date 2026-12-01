@@ -2,15 +2,15 @@
 
 Windows の MSVC/MFC ビルドマシンについて、インストールされているもの（VS、MSVC、Windows SDK、その他のソフト）と、実際のビルドが使っているもの（binlog、環境変数、リポジトリ外への参照）を1つのフォルダに集めて zip にする PowerShell スクリプトです。
 
-> **注意:** まだ実機での動作確認をしていません。最初は `-SkipBuild` を付けて試してください。
+> **注意:** ステップ0〜4は、VS 2026 の MFC プロジェクト（`targets\MFCApplication1`）で実機での動作を確認済みです。ステップ5（Packer による VM 化）は未検証です。
 
-棚卸しのあとの手順（依存の仕分け、バージョン固定、オフラインレイアウト、ホストでの検証、Packer による VM 化）は [docs/GUIDE.md](docs/GUIDE.md) にまとめています。
+棚卸しのあとの手順（依存の仕分け、バージョン固定、オフラインレイアウト、ホストでの検証、Packer による VM 化）は [docs/GUIDE.md](docs/GUIDE.md) にまとめています。別のプロジェクトで実際に実行するときのコマンドと注意点は [docs/RUNBOOK.md](docs/RUNBOOK.md) を参照してください。
 
 ```
 scripts/   Collect-BuildEnv.ps1 (棚卸し), Step1〜3, Install-FromLayout.ps1, Invoke-Build.ps1,
            Get-ArtifactReport.ps1, Compare-ArtifactReport.ps1, Invoke-VmBuild.ps1
 packer/    build-vm.pkr.hcl, autounattend.xml.pkrtpl, example.pkrvars.hcl, deps/install.ps1
-docs/      GUIDE.md
+docs/      GUIDE.md (各ステップの考え方), RUNBOOK.md (実行手順と実行記録)
 targets/   対象プロジェクトのソース置き場 (git 管理外, targets/README.md 参照)
 ```
 
