@@ -489,8 +489,11 @@ Invoke-Step 'Build (msbuild /bl)' {
                       '/m', '/nr:false', '/nologo', "/bl:`"$bl`"",
                       "/flp:LogFile=`"$txt`";Verbosity=detailed;Encoding=UTF-8", '/clp:Summary;Verbosity=minimal') + $ExtraMSBuildArgs
             Write-Host "  msbuild $($argList -join ' ')"
-            $p = Start-Process -FilePath $msbuild -ArgumentList $argList -Wait -PassThru -NoNewWindow `
+            # -Wait は子孫プロセスの終了まで待つ (PS 5.1)。ビルドが起動した mspdbsrv.exe は約10分残るので、
+            # MSBuild 本体だけを待つ。Handle を先に取っておかないと ExitCode が取れない。
+            $p = Start-Process -FilePath $msbuild -ArgumentList $argList -PassThru -NoNewWindow `
                     -RedirectStandardOutput (Join-Path $dirs.Build "$tag.console.log")
+            $null = $p.Handle; $p.WaitForExit()
             $script:BuildLogs += [pscustomobject]@{ Tag = $tag; ExitCode = $p.ExitCode; BinLog = $bl; TextLog = $txt }
         }
     }

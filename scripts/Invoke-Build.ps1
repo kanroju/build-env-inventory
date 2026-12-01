@@ -66,10 +66,11 @@ Write-Host "MSBuild: $msbuild"
 
 # --- 2. 環境を絞る ----------------------------------------------------------------
 if ($IsolateEnv) {
-    $keep = '^(ALLUSERSPROFILE|APPDATA|COMPUTERNAME|ComSpec|CommonProgramFiles.*|HOMEDRIVE|HOMEPATH|LOCALAPPDATA|NUMBER_OF_PROCESSORS|OS|PATHEXT|PROCESSOR_.*|ProgramData|ProgramFiles.*|ProgramW6432|PSModulePath|PUBLIC|SystemDrive|SystemRoot|TEMP|TMP|USERDOMAIN|USERNAME|USERPROFILE|windir)$'
+    $keep = '^(ALLUSERSPROFILE|APPDATA|COMPUTERNAME|ComSpec|CommonProgramFiles.*|HOMEDRIVE|HOMEPATH|LOCALAPPDATA|NUMBER_OF_PROCESSORS|OS|PATHEXT|PROCESSOR_.*|ProgramData|ProgramFiles.*|ProgramW6432|PSExecutionPolicyPreference|PSModulePath|PUBLIC|SystemDrive|SystemRoot|TEMP|TMP|USERDOMAIN|USERNAME|USERPROFILE|windir)$'
     $removed = @()
     foreach ($v in Get-ChildItem env:) {
-        if ($v.Name -notmatch $keep -and $v.Name -ne 'Path') { $removed += $v.Name; Remove-Item "env:$($v.Name)" }
+        # Remove-Item env:X は、大文字小文字違いの同名変数が先に消えていると例外になるので .NET で消す
+        if ($v.Name -notmatch $keep -and $v.Name -ne 'Path') { $removed += $v.Name; [Environment]::SetEnvironmentVariable($v.Name, $null, 'Process') }
     }
     $env:Path = "$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\Wbem;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
     [IO.File]::WriteAllLines((Join-Path $ArtifactsDir 'isolated-env-removed.txt'), [string[]]$removed)
@@ -77,24 +78,39 @@ if ($IsolateEnv) {
 }
 
 # --- 3〜5. 構成ごとにビルド ----------------------------------------------------------
+function Get-PeFiles {
+    Get-ChildItem $SrcRoot -Recurse -File -Include *.exe, *.dll, *.ocx, *.sys, *.cpl, *.scr -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -notlike "$ArtifactsDir*" }
+}
+function Get-PeStamp($f) { "$($f.LastWriteTimeUtc.Ticks)|$($f.Length)" }
+function Get-PeSnapshot {
+    $s = @{}
+    foreach ($f in Get-PeFiles) { $s[$f.FullName] = Get-PeStamp $f }
+    $s
+}
+
 $exitCode = 0
 foreach ($cfg in $Configuration) {
     foreach ($plat in $Platform) {
         $tag = "$cfg-$plat"
         $out = Join-Path $ArtifactsDir $tag
         New-Item -ItemType Directory -Force -Path "$out\files" | Out-Null
-        $start = (Get-Date).AddSeconds(-2)
+        # ビルド前の PE ファイルの状態を記録し、ビルドで新しくできたか更新されたものだけを集める
+        # (時刻のしきい値だと、直前に別の構成でビルドした出力まで拾ってしまう)
+        $before = Get-PeSnapshot
 
         $argList = @("`"$Solution`"", "/t:$Target", "/p:Configuration=$cfg", "/p:Platform=$plat", '/m', '/nr:false', '/nologo',
                      "/bl:`"$out\build.binlog`"", "/flp:LogFile=`"$out\build.log`";Verbosity=normal;Encoding=UTF-8", '/clp:Summary;Verbosity=minimal') + $ExtraMSBuildArgs
         Write-Host "==== $tag ===="
-        $p = Start-Process $msbuild -ArgumentList $argList -Wait -PassThru -NoNewWindow
+        # -Wait は子孫プロセスの終了まで待つ (PS 5.1)。ビルドが起動した mspdbsrv.exe は約10分残るので、
+        # MSBuild 本体だけを待つ。Handle を先に取っておかないと ExitCode が取れない。
+        $p = Start-Process $msbuild -ArgumentList $argList -PassThru -NoNewWindow
+        $null = $p.Handle; $p.WaitForExit()
         if ($p.ExitCode -ne 0) { Write-Warning "$tag のビルドに失敗 (exit=$($p.ExitCode))。$out\build.binlog を確認"; $exitCode = 1; continue }
 
         # ビルドで更新された PE ファイルを集める (中間フォルダの重複はハッシュで除く)
         $seen = @{}
-        Get-ChildItem $SrcRoot -Recurse -File -Include *.exe, *.dll, *.ocx, *.sys, *.cpl, *.scr -ErrorAction SilentlyContinue |
-            Where-Object { $_.LastWriteTime -ge $start -and $_.FullName -notlike "$ArtifactsDir*" } |
+        Get-PeFiles | Where-Object { $before[$_.FullName] -ne (Get-PeStamp $_) } |
             ForEach-Object {
                 $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
                 if ($seen.ContainsKey($h)) { return }
