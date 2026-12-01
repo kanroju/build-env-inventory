@@ -1,3 +1,6 @@
 # 対象プロジェクトのソース置き場 (README.md 以外は管理外)
 /targets/*
 !/targets/README.md
+
+# Collect-BuildEnv.ps1 の既定の出力先 (環境変数などを含むため管理外)
+/scripts/inventory/

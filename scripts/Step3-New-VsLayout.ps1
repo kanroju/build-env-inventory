@@ -38,6 +38,8 @@ param(
     [string]   $IsoPath,
     [switch]   $SkipVerify
 )
+# powershell -File で渡すと 'A,B' が1つの文字列になるため、カンマで分割する
+$Lang = @($Lang -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 

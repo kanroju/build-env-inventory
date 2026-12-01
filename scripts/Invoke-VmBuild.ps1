@@ -51,6 +51,9 @@ param(
     [long]     $MemoryBytes = 8GB,
     [switch]   $KeepVm
 )
+# powershell -File で渡すと 'A,B' が1つの文字列になるため、カンマで分割する
+$Configuration = @($Configuration -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$Platform = @($Platform -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 Import-Module Hyper-V

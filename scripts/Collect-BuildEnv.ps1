@@ -65,6 +65,9 @@ param(
     [switch]   $NoZip,
     [string[]] $ExtraMSBuildArgs = @()
 )
+# powershell -File で渡すと 'A,B' が1つの文字列になるため、カンマで分割する
+$Configuration = @($Configuration -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$Platform = @($Platform -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
@@ -379,7 +382,7 @@ function Get-PathCategory([string]$p) {
 
 Invoke-Step 'Project files (static analysis)' {
     if (-not $RepoRoot) { throw '-Solution / -RepoRoot 未指定のためスキップ' }
-    $script:ProjectFiles = @(Get-ChildItem $RepoRoot -Recurse -File -Include *.sln, *.vcxproj, *.vcxproj.filters, *.props, *.targets, *.csproj, *.vcproj, packages.config, vcpkg.json, nuget.config -ErrorAction SilentlyContinue |
+    $script:ProjectFiles = @(Get-ChildItem $RepoRoot -Recurse -File -Include *.sln, *.slnx, *.vcxproj, *.vcxproj.filters, *.props, *.targets, *.csproj, *.vcproj, packages.config, vcpkg.json, nuget.config -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName -notmatch '\\(\.git|\.vs|packages|node_modules)\\' })
     Write-Csv (Join-Path $dirs.Projects 'project-files.csv') ($ProjectFiles | Select-Object FullName, Length, LastWriteTime)
 
