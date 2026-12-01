@@ -136,7 +136,14 @@ if ($msvc -match '^14\.(\d+)\.') {
             $notes.Add("MSVC $msvc は VS $vsShort の既定ではないため、版指定のコンポーネント (VC.$tag.*) を追加しました。")
         }
     } elseif ($vsMajor -ne 17) {
-        $todo.Add("VS $vsVersion (メジャー $vsMajor) の版指定コンポーネント ID は自動で組み立てていません。.vsconfig を手で確認してください。")
+        # 使われた MSVC が VS 本体の既定 (VC.Tools.x86.x64 で入る版) なら、版指定のコンポーネントは要らない
+        $defMsvc = @(Read-Csv '1-installed\toolsets-sdks\msvc-toolsets.csv' |
+            Where-Object { $_.Kind -eq 'DefaultVCTools' -and $vsInst -and $_.VSInstance -eq $vsInst.displayName } | Select-Object -ExpandProperty Version)
+        if ($defMsvc -contains $msvc) {
+            $notes.Add("MSVC $msvc は VS $vsShort の既定なので、版指定のコンポーネントは不要です (VC.Tools.x86.x64 で入ります)。")
+        } else {
+            $todo.Add("VS $vsVersion (メジャー $vsMajor) の版指定コンポーネント ID は自動で組み立てていません。.vsconfig を手で確認してください。")
+        }
     }
 }
 foreach ($t in $toolsets) {
@@ -165,12 +172,18 @@ if ($legacySdk.Count) { $todo.Add("旧 SDK ($($legacySdk -join ', ')) が使わ�
 $components = @($comp | Sort-Object -Unique)
 
 # --- 既存の .vsconfig と比較 -------------------------------------------------
-$existing = @()
+# removed は「ビルドに使った VS」の .vsconfig と比べる (別の VS のコンポーネントを混ぜない)。
+# missing (ID の誤り検出) は、Build Tools にしか無い ID もあるので全インスタンスの和と比べる。
+$existing = @(); $existingUsed = @()
 foreach ($f in Get-ChildItem (Join-Path $inv '1-installed\visualstudio') -Filter *.vsconfig -ErrorAction SilentlyContinue) {
-    $existing += @((Get-Content $f.FullName -Raw | ConvertFrom-Json).components)
+    $c = @((Get-Content $f.FullName -Raw | ConvertFrom-Json).components)
+    $existing += $c
+    if ($vsVersion -and $f.BaseName -like "*_$vsVersion") { $existingUsed += $c }
 }
 $existing = @($existing | Sort-Object -Unique)
-$removed = @($existing | Where-Object { $components -notcontains $_ })
+if (-not $existingUsed.Count) { $existingUsed = $existing }
+$existingUsed = @($existingUsed | Sort-Object -Unique)
+$removed = @($existingUsed | Where-Object { $components -notcontains $_ })
 $missing = @($components | Where-Object { $existing.Count -and $existing -notcontains $_ })
 if ($missing.Count) { $todo.Add("最小構成にあって既存の .vsconfig に無い ID があります (推測した ID の誤りの可能性): $($missing -join ', ')") }
 
@@ -204,9 +217,14 @@ $vsconfig = [ordered]@{ version = '1.0'; components = $components }
 
 # Directory.Build.props: vcxproj の Globals より後、Configuration グループより前に読み込まれる。
 #   → WindowsTargetPlatformVersion と VCToolsVersion は上書きできる。PlatformToolset は上書きできないので targets で検査する。
-$pinVcTools = ($vsMajor -eq 17 -and @($msvcVersions).Count -eq 1 -and $msvc -notlike 'legacy*' -and
-               @($toolsets | Where-Object { $_ -ne 'v143' }).Count -eq 0)
-if (-not $pinVcTools) { $todo.Add('v143 以外のツールセットが混在する (または MSVC が複数) ため、VCToolsVersion は固定していません。') }
+#   VCToolsVersion が効くのは VS 本体の既定ツールセット (VS 2022 = v143, VS 2026 = v145) だけなので、それ以外が混ざるときは固定しない。
+$defaultToolset = @{ 17 = 'v143'; 18 = 'v145' }[$vsMajor]
+$pinVcTools = ($defaultToolset -and @($msvcVersions).Count -eq 1 -and $msvc -notlike 'legacy*' -and
+               @($toolsets | Where-Object { $_ -ne $defaultToolset }).Count -eq 0)
+if (-not $pinVcTools) {
+    $todo.Add($(if ($defaultToolset) { "$defaultToolset 以外のツールセットが混在する (または MSVC が複数) ため、VCToolsVersion は固定していません。" }
+                else { "VS メジャー $vsMajor の既定ツールセットが不明なため、VCToolsVersion は固定していません。" }))
+}
 $props = @"
 <Project>
   <!-- Step2-New-BuildSpec.ps1 が生成。既存の Directory.Build.props がある場合は中身を統合すること。 -->
