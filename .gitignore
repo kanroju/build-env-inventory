@@ -1,0 +1,3 @@
+# 対象プロジェクトのソース置き場 (README.md 以外は管理外)
+/targets/*
+!/targets/README.md

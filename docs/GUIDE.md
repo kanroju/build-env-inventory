@@ -116,6 +116,8 @@ D:\VSLayout\BuildTools_17.8.3\Install-FromLayout.ps1          # レイアウト�
 
 まず、今のマシンで「固定した設定」と「最小限の環境変数」でビルドが通り、成果物が基準と一致することを確認します。
 
+検証用の作業コピーは、このリポジトリの `targets\<名前>\` に置くこともできます（[targets/README.md](../targets/README.md)）。
+
 ```powershell
 # Directory.Build.props/.targets をリポジトリのルートに置いた状態で
 .\scripts\Invoke-Build.ps1 -Solution C:\src\MyApp\MyApp.sln -Configuration Release -Platform Win32,x64 `
@@ -162,6 +164,8 @@ Packer は次の順で動きます。
 5で取り出した zip を、ステップ0の棚卸し結果と比べてください。特に `1-installed\toolsets-sdks\msvc-toolsets.csv` と `windows-sdks.csv`、`system\system.json`（ロケール）を見比べます。
 
 **VM でビルドして比較する**（以後のビルドもこの方法で行います）
+
+`-SourceDir` には `.\targets\<名前>` も指定できます。
 
 ```powershell
 $cred = Get-Credential Administrator

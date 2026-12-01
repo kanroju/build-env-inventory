@@ -11,6 +11,7 @@ scripts/   Collect-BuildEnv.ps1 (棚卸し), Step1〜3, Install-FromLayout.ps1, 
            Get-ArtifactReport.ps1, Compare-ArtifactReport.ps1, Invoke-VmBuild.ps1
 packer/    build-vm.pkr.hcl, autounattend.xml.pkrtpl, example.pkrvars.hcl, deps/install.ps1
 docs/      GUIDE.md
+targets/   対象プロジェクトのソース置き場 (git 管理外, targets/README.md 参照)
 ```
 
 以下は棚卸しスクリプト `scripts/Collect-BuildEnv.ps1` の説明です。
