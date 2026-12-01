@@ -61,7 +61,8 @@ if (Test-Path $specFile) {
 
 # --- 2. レイアウト作成 ---------------------------------------------------------
 New-Item -ItemType Directory -Force -Path $LayoutPath | Out-Null
-$argList = @('--layout', "`"$LayoutPath`"", '--config', "`"$vsconfig`"", '--lang') + $Lang + @('--wait')
+# --passive: 進行状況は表示するが操作は求めない (付けないと完了画面を手で閉じるまで戻らない)
+$argList = @('--layout', "`"$LayoutPath`"", '--config', "`"$vsconfig`"", '--lang') + $Lang + @('--passive', '--wait')
 Write-Host "レイアウト作成中 (数GB、時間がかかります): $Bootstrapper $($argList -join ' ')"
 $p = Start-Process $Bootstrapper -ArgumentList $argList -Wait -PassThru
 if ($p.ExitCode -notin 0, 3010) { throw "レイアウト作成に失敗しました (exit=$($p.ExitCode))。%TEMP% の dd_*.log を確認してください。" }
@@ -70,7 +71,7 @@ if ($p.ExitCode -notin 0, 3010) { throw "レイアウト作成に失敗しまし
 if (-not $SkipVerify) {
     $exe = Get-ChildItem $LayoutPath -Filter 'vs_*.exe' | Select-Object -First 1
     Write-Host "レイアウトを検証中: $($exe.FullName) --layout $LayoutPath --verify"
-    $p = Start-Process $exe.FullName -ArgumentList @('--layout', "`"$LayoutPath`"", '--verify', '--wait') -Wait -PassThru
+    $p = Start-Process $exe.FullName -ArgumentList @('--layout', "`"$LayoutPath`"", '--verify', '--passive', '--wait') -Wait -PassThru
     if ($p.ExitCode -ne 0) { Write-Warning "検証で問題が見つかりました (exit=$($p.ExitCode))。--fix での修復を検討してください。" }
 }
 
