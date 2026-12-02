@@ -62,6 +62,10 @@ git clone <対象リポジトリの URL> targets\<名前>
 ```
 work\<名前>\
   STATUS.md         判定結果 (毎回更新)
+  build-env-report.md / .json
+                    ビルド環境レポート (毎回更新): 使われたコンパイラ・リンカなどの実体と版、
+                    構成ごとのオプション、成果物の PE ヘッダー、外部依存、再現先のイメージ (OS・ロケール、
+                    Build Tools とコンポーネント、レイアウト、Packer の変数、VHDX)、検証結果
   target.json       上の設定と、置いた仕様ファイルのハッシュ
   inventory\        ステップ0: <PC名>_<日時>\ と .zip
   baseline-build\   基準ビルドの成果物とログ

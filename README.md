@@ -16,6 +16,7 @@ git clone <対象リポジトリの URL> targets\MyApp     # 対象のソース�
 
 - たたくのは `run.cmd` だけで、出力はすべて `work\<名前>\` にまとまります。
 - 毎回、最後に結果を自動で判定して `work\<名前>\STATUS.md` に書きます。人が見るのは、そこに `TODO` / `FAIL` と出た行だけです。
+- 同じく毎回、取得した情報を `work\<名前>\build-env-report.md`（と `.json`）にまとめます。実際に使われたコンパイラ・リンカ・リソースコンパイラの実体と版、構成ごとのオプション、成果物の PE ヘッダー、再現先のイメージ（OS・ロケール、Build Tools の版とコンポーネント、レイアウト、Packer の変数、VHDX）が1つにまとまっています。
 - 続き（オフラインレイアウト、VM イメージ、VM ビルド）も `run.cmd <名前> <フェーズ>` で実行します。
 
 手順の全体と人が判断するものは [docs/RUNBOOK.md](docs/RUNBOOK.md)、各ステップの考え方と個々のスクリプトの詳細は [docs/GUIDE.md](docs/GUIDE.md) にあります。
@@ -34,6 +35,7 @@ git clone <対象リポジトリの URL> targets\MyApp     # 対象のソース�
 | `run.cmd <名前> VmImage` | ステップ5: Packer で VM イメージ（Hyper-V ホスト） |
 | `run.cmd <名前> VmBuild` | ステップ5: 使い捨ての VM でビルドして基準と比べる（Hyper-V ホスト） |
 | `run.cmd <名前> Status` | 判定だけ行う |
+| `run.cmd <名前> Report` | ビルド環境レポートだけ作る（どのフェーズの後にも最後に作られる） |
 
 ## フォルダ構成
 

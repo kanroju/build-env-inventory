@@ -21,6 +21,10 @@
       VmImage    ステップ5: Packer で VM イメージを作る (Hyper-V ホスト・管理者)
       VmBuild    ステップ5: VM でビルドして基準と比べる (Hyper-V ホスト・管理者)
       Status     判定だけ行う
+      Report     ビルド環境レポートだけ作る (どのフェーズの後にも最後に作られる)
+
+    最後に、取得した情報 (使われたコンパイラ・リンカなどのツールと版、オプション、成果物、
+    再現先のイメージの情報) を work\<名前>\build-env-report.md / .json にまとめる。
 
 .PARAMETER Name
     targets\ の下のフォルダ名。
@@ -44,7 +48,7 @@
 param(
     [Parameter(Mandatory, Position = 0)] [string] $Name,
     [Parameter(Position = 1)]
-    [ValidateSet('All', 'Inventory', 'Baseline', 'Triage', 'Spec', 'HostVerify', 'Layout', 'VmImage', 'VmBuild', 'Status')]
+    [ValidateSet('All', 'Inventory', 'Baseline', 'Triage', 'Spec', 'HostVerify', 'Layout', 'VmImage', 'VmBuild', 'Status', 'Report')]
     [string]   $Phase = 'All',
     [string]   $Solution,
     [string[]] $Configuration,
@@ -98,6 +102,7 @@ $P = @{   # work\<名前>\ の中の決まった場所
     VmBuild      = Join-Path $Work 'vm-build'
     PkrVars      = Join-Path $Work 'vm.pkrvars.hcl'
     Status       = Join-Path $Work 'STATUS.md'
+    Report       = Join-Path $Work 'build-env-report.md'
 }
 $SpecFiles = @('Directory.Build.props', 'Directory.Build.targets')
 
@@ -542,6 +547,21 @@ function Invoke-Status {
     $fail.Count
 }
 
+# --- ビルド環境レポート -------------------------------------------------------------------
+# 取得した情報を1つにまとめる。未実行のステップは「未取得」として飛ばすので、どの時点でも作れる。
+function Invoke-Report {
+    $zip = Get-LatestInventory
+    if (-not $zip) { Write-Host 'ビルド環境レポート: 棚卸しの結果がないので作りません'; return }
+    $code = Invoke-Script 'New-BuildEnvReport.ps1' @{
+        InventoryPath = $zip.FullName; OutDir = $Work; SpecDir = $P.Spec
+        TriageCsv = (Join-Path $P.Triage 'triage.csv'); BaselineDir = $P.Baseline
+        HostVerifyDir = $P.HostVerify; VmBuildDir = $P.VmBuild
+        PackerDir = (Join-Path $Root 'packer'); PkrVars = $P.PkrVars
+        LayoutPath = $cfg.LayoutPath; ParentVhdx = $cfg.ParentVhdx; Tags = $Tags
+    }
+    if ($code -ne 0) { Write-Warning "ビルド環境レポートの作成に失敗しました (exit=$code)" }
+}
+
 # --- 実行 ---------------------------------------------------------------------------
 $phaseError = $null
 try {
@@ -571,4 +591,5 @@ try {
     Write-Host "エラー: $($_.Exception.Message)" -ForegroundColor Red
 }
 $failCount = Invoke-Status
+Invoke-Report
 if ($phaseError -or $failCount) { exit 1 } else { exit 0 }
