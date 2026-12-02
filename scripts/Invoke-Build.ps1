@@ -8,7 +8,7 @@
     2. -IsolateEnv 指定時は INCLUDE / LIB / 独自の環境変数などを外し、PATH を最小にしてビルドする
        (ホスト上で「VM にはないもの」への依存をあぶり出すため)
     3. msbuild /bl でビルド (Directory.Build.props/targets の固定とガードが効く)
-    4. ビルド開始後に更新された PE ファイルを ArtifactsDir に集める
+    4. ソリューション内の各プロジェクトの TargetPath (とその .pdb) を ArtifactsDir に集める
     5. Get-ArtifactReport.ps1 でレポートを作り、-BaselineDir があれば Compare-ArtifactReport.ps1 で比べる
 
 .PARAMETER Solution
@@ -46,7 +46,6 @@ Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
 $Solution = (Resolve-Path $Solution).Path
-$SrcRoot  = Split-Path $Solution -Parent
 New-Item -ItemType Directory -Force -Path $ArtifactsDir | Out-Null
 $ArtifactsDir = (Resolve-Path $ArtifactsDir).Path
 
@@ -78,26 +77,103 @@ if ($IsolateEnv) {
 }
 
 # --- 3〜5. 構成ごとにビルド ----------------------------------------------------------
-function Get-PeFiles {
-    Get-ChildItem $SrcRoot -Recurse -File -Include *.exe, *.dll, *.ocx, *.sys, *.cpl, *.scr -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -notlike "$ArtifactsDir*" }
-}
-function Get-PeStamp($f) { "$($f.LastWriteTimeUtc.Ticks)|$($f.Length)" }
-function Get-PeSnapshot {
-    $s = @{}
-    foreach ($f in Get-PeFiles) { $s[$f.FullName] = Get-PeStamp $f }
-    $s
+$PeExtensions = @('.exe', '.dll', '.ocx', '.sys', '.cpl', '.scr')   # Get-ArtifactReport.ps1 の既定 Include と同じ
+
+# ソリューション (.sln / .slnx) に載っているプロジェクトファイルの絶対パス一覧
+function Get-SolutionProjects {
+    $slnDir = Split-Path $Solution -Parent
+    $projects = New-Object System.Collections.Generic.List[string]
+    if ([IO.Path]::GetExtension($Solution) -ieq '.slnx') {
+        $xml = [xml](Get-Content $Solution -Raw -Encoding UTF8)
+        foreach ($node in $xml.SelectNodes('//*[local-name()="Project"]')) {
+            $path = $node.GetAttribute('Path')
+            if (-not $path) { continue }
+            $fullPath = [IO.Path]::Combine($slnDir, $path)   # 絶対パスが書かれていてもそのまま使える
+            if (Test-Path $fullPath -PathType Leaf) { $projects.Add((Resolve-Path $fullPath).Path) }
+        }
+    } else {
+        foreach ($line in Get-Content $Solution -Encoding UTF8) {
+            # ソリューション フォルダの行もここに当たるが、パスがファイルでないので Test-Path で落ちる
+            if ($line -match '^\s*Project\("[^"]+"\)\s*=\s*"[^"]+",\s*"([^"]+)"') {
+                $fullPath = [IO.Path]::Combine($slnDir, $Matches[1])
+                if (Test-Path $fullPath -PathType Leaf) { $projects.Add((Resolve-Path $fullPath).Path) }
+            }
+        }
+    }
+    @($projects | Sort-Object -Unique)
 }
 
+# 各プロジェクトの TargetPath (最終成果物) と .pdb を $filesDir\<プロジェクト名>\ にコピーし、コピーした数を返す
+function Copy-TargetPaths($cfg, $plat, $projects, $filesDir) {
+    # プロジェクト単体で評価すると SolutionDir などが未設定になり、$(SolutionDir)x64\Release\ のような
+    # 出力先がソリューション経由のビルドとずれる。ソリューションからビルドしたときと同じ値を渡す。
+    $slnDir = (Split-Path $Solution -Parent).TrimEnd('\') + '\'
+    # PS 5.1 は空白を含む引数を "..." で囲むが、末尾の \" がエスケープと解釈されるので \ を重ねる
+    if ($slnDir -match '\s') { $slnDir += '\' }
+    $slnProps = @("/p:SolutionDir=$slnDir", "/p:SolutionPath=$Solution",
+                  "/p:SolutionName=$([IO.Path]::GetFileNameWithoutExtension($Solution))",
+                  "/p:SolutionFileName=$([IO.Path]::GetFileName($Solution))",
+                  "/p:SolutionExt=$([IO.Path]::GetExtension($Solution))")
+    $count = 0
+    foreach ($project in $projects) {
+        # MSBuild 17.8 以降は -getProperty で直接取れる
+        $propertyOutput = @(& $msbuild $project "/p:Configuration=$cfg" "/p:Platform=$plat" @slnProps `
+                              '-getProperty:TargetPath' '-nologo' '-verbosity:quiet')
+        $targetPath = ''
+        if ($LASTEXITCODE -eq 0) {
+            $targetPath = (@($propertyOutput | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) | Select-Object -Last 1) -join ''
+        } else {
+            # 古い MSBuild 向け: TargetPath を表示するだけのターゲットを差し込んで実行する
+            $importProperty = if ([IO.Path]::GetExtension($project) -ieq '.vcxproj') { 'ForceImportAfterCppTargets' } else { 'CustomAfterMicrosoftCommonTargets' }
+            $propertyOutput = @(& $msbuild $project '/t:BuildEnvInventoryReportTargetPath' `
+                                  "/p:Configuration=$cfg" "/p:Platform=$plat" @slnProps "/p:$importProperty=$targetQueryFile" `
+                                  '-nologo' '-verbosity:normal')
+            if ($LASTEXITCODE -ne 0) {
+                throw "TargetPath の取得に失敗しました: $project ($cfg|$plat, exit=$LASTEXITCODE)"
+            }
+            $match = $propertyOutput | Where-Object { $_ -match 'BUILD_ENV_TARGET_PATH=(.+)' } | Select-Object -Last 1
+            if ($match -and $match -match 'BUILD_ENV_TARGET_PATH=(.+)') { $targetPath = $Matches[1].Trim() }
+        }
+
+        # 静的ライブラリやユーティリティ プロジェクトなど、PE を出さないものは飛ばす
+        $targetPath = "$targetPath".Trim()
+        if (-not $targetPath -or $PeExtensions -notcontains [IO.Path]::GetExtension($targetPath).ToLowerInvariant()) { continue }
+        if (-not (Test-Path $targetPath -PathType Leaf)) {
+            throw "$cfg-$plat の TargetPath がビルド後に存在しません: $targetPath"
+        }
+
+        $destDir = Join-Path $filesDir ([IO.Path]::GetFileNameWithoutExtension($project))
+        New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+        $dest = Join-Path $destDir ([IO.Path]::GetFileName($targetPath))
+        Copy-Item $targetPath $dest -Force
+        $pdb = [IO.Path]::ChangeExtension($targetPath, '.pdb')
+        if (Test-Path $pdb) { Copy-Item $pdb ([IO.Path]::ChangeExtension($dest, '.pdb')) -Force }
+        $count++
+    }
+    $count
+}
+
+$solutionProjects = @(Get-SolutionProjects)
+if (-not $solutionProjects.Count) { throw "ソリューション内にプロジェクトが見つかりません: $Solution" }
+$targetQueryFile = Join-Path $env:TEMP "build-env-inventory-targetpath-$PID.targets"
+@'
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Target Name="BuildEnvInventoryReportTargetPath">
+    <Message Text="BUILD_ENV_TARGET_PATH=$(TargetPath)" Importance="high" />
+  </Target>
+</Project>
+'@ | Set-Content $targetQueryFile -Encoding UTF8
+
 $exitCode = 0
+try {
 foreach ($cfg in $Configuration) {
     foreach ($plat in $Platform) {
         $tag = "$cfg-$plat"
         $out = Join-Path $ArtifactsDir $tag
-        New-Item -ItemType Directory -Force -Path "$out\files" | Out-Null
-        # ビルド前の PE ファイルの状態を記録し、ビルドで新しくできたか更新されたものだけを集める
-        # (時刻のしきい値だと、直前に別の構成でビルドした出力まで拾ってしまう)
-        $before = Get-PeSnapshot
+        # 前回の残りを拾わないよう files は作り直す
+        $filesDir = Join-Path $out 'files'
+        if (Test-Path $filesDir) { Remove-Item $filesDir -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $filesDir | Out-Null
 
         $argList = @("`"$Solution`"", "/t:$Target", "/p:Configuration=$cfg", "/p:Platform=$plat", '/m', '/nr:false', '/nologo',
                      "/bl:`"$out\build.binlog`"", "/flp:LogFile=`"$out\build.log`";Verbosity=normal;Encoding=UTF-8", '/clp:Summary;Verbosity=minimal') + $ExtraMSBuildArgs
@@ -108,23 +184,12 @@ foreach ($cfg in $Configuration) {
         $null = $p.Handle; $p.WaitForExit()
         if ($p.ExitCode -ne 0) { Write-Warning "$tag のビルドに失敗 (exit=$($p.ExitCode))。$out\build.binlog を確認"; $exitCode = 1; continue }
 
-        # ビルドで更新された PE ファイルを集める (中間フォルダの重複はハッシュで除く)
-        $seen = @{}
-        Get-PeFiles | Where-Object { $before[$_.FullName] -ne (Get-PeStamp $_) } |
-            ForEach-Object {
-                $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
-                if ($seen.ContainsKey($h)) { return }
-                $seen[$h] = $true
-                $rel  = $_.FullName.Substring($SrcRoot.Length + 1)
-                $dest = Join-Path "$out\files" $rel
-                New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
-                Copy-Item $_.FullName $dest
-                $pdb = [IO.Path]::ChangeExtension($_.FullName, '.pdb')
-                if (Test-Path $pdb) { Copy-Item $pdb ([IO.Path]::ChangeExtension($dest, '.pdb')) }
-            }
+        # ソリューション内の各プロジェクトの最終成果物 (TargetPath) だけを集める
+        $copied = Copy-TargetPaths $cfg $plat $solutionProjects $filesDir
+        if ($copied -eq 0) { throw "$tag の PE 成果物を持つプロジェクトがありません" }
 
         $report = Join-Path $out 'report.json'
-        & (Join-Path $PSScriptRoot 'Get-ArtifactReport.ps1') -Path "$out\files" -OutFile $report
+        & (Join-Path $PSScriptRoot 'Get-ArtifactReport.ps1') -Path $filesDir -OutFile $report
 
         if ($BaselineDir) {
             $base = Join-Path $BaselineDir "$tag.json"
@@ -134,5 +199,8 @@ foreach ($cfg in $Configuration) {
             } else { Write-Warning "基準がありません: $base" }
         }
     }
+}
+} finally {
+    Remove-Item $targetQueryFile -Force -ErrorAction SilentlyContinue
 }
 exit $exitCode
