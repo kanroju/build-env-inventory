@@ -254,17 +254,22 @@ function Invoke-Triage {
     $code = Invoke-Script 'Step1-New-DependencyTriage.ps1' @{ InventoryPath = $zip.FullName; OutDir = $tmp }
     if ($code -ne 0) { throw "Step1 に失敗しました (exit=$code)" }
 
-    # 人が埋めた Decision / Owner / Notes を、Kind と Item が同じ行に引き継ぐ
+    # 人が埋めた Decision / Owner / Notes を、同じものを指す行に引き継ぐ。
+    # 照合キーは Kind と Item。ただし環境変数 (Item = 名前=値) は、値が版などで変わるので名前だけで照合する。
+    function Get-TriageKey($r) {
+        if ($r.Kind -eq 'EnvVar') { "$($r.Kind)|$(($r.Item -split '=', 2)[0])" } else { "$($r.Kind)|$($r.Item)" }
+    }
     $csv = Join-Path $P.Triage 'triage.csv'
     $new = @(Import-Csv (Join-Path $tmp 'triage.csv') -Encoding UTF8)
     $kept = 0; $dropped = 0
     if (Test-Path $csv) {
         $old = @{}
-        foreach ($r in Import-Csv $csv -Encoding UTF8) { $old["$($r.Kind)|$($r.Item)"] = $r }
+        foreach ($r in Import-Csv $csv -Encoding UTF8) { $old[(Get-TriageKey $r)] = $r }
         $matched = @{}
         foreach ($r in $new) {
-            $o = $old["$($r.Kind)|$($r.Item)"]
-            if ($o) { $r.Decision = $o.Decision; $r.Owner = $o.Owner; $r.Notes = $o.Notes; $matched["$($r.Kind)|$($r.Item)"] = 1; if ($o.Decision) { $kept++ } }
+            $key = Get-TriageKey $r
+            $o = $old[$key]
+            if ($o) { $r.Decision = $o.Decision; $r.Owner = $o.Owner; $r.Notes = $o.Notes; $matched[$key] = 1; if ($o.Decision) { $kept++ } }
         }
         $dropped = @($old.Keys | Where-Object { -not $matched.ContainsKey($_) }).Count
         Copy-Item $csv (Join-Path $P.Triage 'triage.prev.csv') -Force

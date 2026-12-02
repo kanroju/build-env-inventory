@@ -116,7 +116,8 @@ STATUS.md の「対応が必要なもの」に出たものを片づけます。�
 **仕分け表 `work\<名前>\triage\triage.csv`** — `Decision` 列を全行埋めます（`Repo` / `Package` / `Image` / `Props` / `Remove` / `OK`）。意味は [GUIDE.md](GUIDE.md#1-外部依存の仕分け) を参照してください。
 
 - Excel で編集したら「CSV UTF-8」形式で保存します。
-- 判断は再実行しても消えません（Kind と Item が同じ行に引き継がれます）。棚卸しをやり直して検出されなくなった行は `triage.prev.csv` に残ります。
+- 判断は再実行しても消えません（Kind と Item が同じ行に引き継がれます。環境変数の行は、値が変わっても変数名が同じなら引き継がれます）。棚卸しをやり直して検出されなくなった行は `triage.prev.csv` に残ります。
+- 棚卸し自身の出力先（binlog やログの書き込み先）は、ビルドの依存ではないので仕分け表には出ません。
 - 判断の目安（MFCApplication1 での判断）:
   - `BuildLogPath` で、PATH 環境変数がログに出ただけのもの（Git、JDK など）→ `Remove`
   - `HTML Help Workshop` → `Remove`（MSBuild の VC 設定が既定で検索パスに入れているだけ）

@@ -377,6 +377,8 @@ if ($RepoRoot) { $RepoRoot = (Resolve-Path $RepoRoot).Path.TrimEnd('\') }
 $VsRoots = @($VsInstances | ForEach-Object { $_.installationPath.TrimEnd('\') })
 function Get-PathCategory([string]$p) {
     if ($p -like '\\*') { return 'UNC(network)' }
+    # このスクリプト自身の出力先 (binlog やログの書き込み先としてログに出る)。ビルドの依存ではない
+    if ($p -like "$OutDir*") { return 'Inventory' }
     if ($RepoRoot -and $p -like "$RepoRoot*") { return 'Repo' }
     foreach ($r in $VsRoots) { if ($p -like "$r*") { return 'VisualStudio' } }
     if ($p -like "*\Windows Kits\*" -or $p -like "*\Microsoft SDKs\*") { return 'WindowsSDK' }
@@ -550,7 +552,7 @@ Invoke-Step 'Build log analysis' {
         [pscustomobject]@{ Directory = $_.Key; Hits = $_.Value; Category = (Get-PathCategory $_.Key) }
     } | Sort-Object Category, Directory
     Write-Csv (Join-Path $dirs.Build 'paths-used.csv') $rows
-    Write-Csv (Join-Path $dirs.Build 'paths-used-to-check.csv') ($rows | Where-Object { $_.Category -notin 'Repo', 'VisualStudio', 'WindowsSDK', 'Windows', 'Temp', 'MSBuild/.NET' })
+    Write-Csv (Join-Path $dirs.Build 'paths-used-to-check.csv') ($rows | Where-Object { $_.Category -notin 'Repo', 'Inventory', 'VisualStudio', 'WindowsSDK', 'Windows', 'Temp', 'MSBuild/.NET' })
 }
 
 # ===========================================================================
