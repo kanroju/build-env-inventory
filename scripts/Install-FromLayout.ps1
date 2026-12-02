@@ -90,10 +90,10 @@ $specFile = Join-Path $LayoutPath 'build-spec.json'
 $vswhere  = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if ((Test-Path $specFile) -and (Test-Path $vswhere)) {
     $spec = Get-Content $specFile -Raw -Encoding UTF8 | ConvertFrom-Json
-    $inst = (& $vswhere -path $InstallPath -format json -utf8 | Out-String | ConvertFrom-Json) | Select-Object -First 1
+    $installedVersion = & $vswhere -path $InstallPath -property installationVersion | Select-Object -First 1
     $ok = $true
-    if ($spec.VisualStudioVersion -and $inst.installationVersion -ne $spec.VisualStudioVersion) {
-        Write-Warning "VS のバージョンが仕様と違います: 入った=$($inst.installationVersion) 仕様=$($spec.VisualStudioVersion)"; $ok = $false
+    if ($spec.VisualStudioVersion -and $installedVersion -ne $spec.VisualStudioVersion) {
+        Write-Warning "VS のバージョンが仕様と違います: 入った=$installedVersion 仕様=$($spec.VisualStudioVersion)"; $ok = $false
     }
     if ($spec.MsvcToolsVersion -and $spec.MsvcToolsVersion -notlike 'legacy*' -and
         -not (Test-Path (Join-Path $InstallPath "VC\Tools\MSVC\$($spec.MsvcToolsVersion)"))) {
