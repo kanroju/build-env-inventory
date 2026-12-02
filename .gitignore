@@ -4,3 +4,6 @@
 
 # Collect-BuildEnv.ps1 の既定の出力先 (環境変数などを含むため管理外)
 /scripts/inventory/
+
+# run.ps1 の出力先 (棚卸し・仕様・検証結果。環境変数などを含むため管理外)
+/work/

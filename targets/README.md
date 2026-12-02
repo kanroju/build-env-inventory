@@ -4,21 +4,13 @@
 
 ```powershell
 git clone <対象リポジトリの URL> targets\MyApp
+.\run.cmd MyApp
 ```
 
-## 使い方の例
-
-```powershell
-# ホストでの検証
-.\scripts\Invoke-Build.ps1 -Solution .\targets\MyApp\MyApp.sln -Configuration Release -Platform Win32,x64 `
-    -Spec .\spec\build-spec.json -BaselineDir .\baseline -ArtifactsDir .\host-verify -IsolateEnv
-
-# VM でのビルド
-.\scripts\Invoke-VmBuild.ps1 -ParentVhdx <親 VHDX> -SourceDir .\targets\MyApp -Solution MyApp.sln `
-    -Configuration Release -Platform Win32,x64 -Spec .\spec\build-spec.json -BaselineDir .\baseline -OutDir .\vm-build -Credential $cred
-```
+`<名前>` が `run.cmd` に渡す名前になり、出力は `work\<名前>\` にまとまります。手順は [docs/RUNBOOK.md](../docs/RUNBOOK.md) を参照してください。
 
 ## 注意
 
-- **棚卸し（`Collect-BuildEnv.ps1`）と基準ビルドは、今のビルドマシンの元のパス（例: `C:\src\MyApp`）で実行してください。** vcxproj に絶対パスが含まれていると、ソースの場所を移した時点でビルド結果が変わり、正しい「今の仕様」が取れません。`targets\` は、ホストでの検証や VM ビルドに使う作業用コピーの置き場です。
-- **このリポジトリのルートに `Directory.Build.props` / `Directory.Build.targets` を置かないでください。** MSBuild は上位のフォルダにあるこれらのファイルを自動で読み込むため、`targets\` 配下の対象のビルドに効いてしまいます（`Collect-BuildEnv.ps1` が `ancestor-directory-build-files.txt` で検出するのも、このファイルです）。
+- **プロジェクトファイルに絶対パスがあると、ここに置いた時点で元のビルドマシンとは結果が変わりえます。** 棚卸しで見つかると `work\<名前>\STATUS.md` に `TODO` として出ます。その場合は、元の場所（例: `C:\src\MyApp`）にあるものを基準にするか、先に相対パスに直してください。
+- **run.cmd は、ソリューションのフォルダに `Directory.Build.props` / `.targets`（仕様ファイル）を置いたり外したりします。** 置いたまま手を加えていないものだけを自動で外し、プロジェクトにもともとあるファイルには触りません。対象リポジトリにコミットしないよう注意してください。
+- **このリポジトリのルートに `Directory.Build.props` / `Directory.Build.targets` を置かないでください。** MSBuild は上位のフォルダにあるこれらのファイルを自動で読み込むため、`targets\` 配下の対象のビルドに効いてしまいます。

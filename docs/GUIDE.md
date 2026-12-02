@@ -1,20 +1,23 @@
 # 移行手順書: 棚卸しから Packer による VM 化まで
 
-> **注意:** ステップ0〜4は、VS 2026 の MFC プロジェクトで実機での動作を確認済みです。実際に実行したコマンドと注意点は [RUNBOOK.md](RUNBOOK.md) にまとめています。ステップ5（VM 化）はまだ実行していないので、小さな構成で試してから広げてください。推測を含む部分には「要確認」と書いています。
+> **注意:** ステップ0〜4は、VS 2026 の MFC プロジェクトで実機での動作を確認済みです。ステップ5（VM 化）はまだ実行していないので、小さな構成で試してから広げてください。推測を含む部分には「要確認」と書いています。
+
+このドキュメントは、各ステップの考え方と、個々のスクリプトの詳細です。**実際に実行するときは `run.cmd` を使い、手順は [RUNBOOK.md](RUNBOOK.md) に従ってください。** `run.cmd` が下のスクリプトを決まった入出力の場所（`targets\<名前>\` → `work\<名前>\`）で呼び出し、結果の確認も自動で行います。以下のコード例は、スクリプトを単体で呼ぶ場合のものです。
 
 ## 全体の流れ
 
-| ステップ | どこで実行 | スクリプト | できるもの |
-|---|---|---|---|
-| 0. 棚卸し | 今のビルドマシン | `scripts\Collect-BuildEnv.ps1` | `inventory\<PC名>_<日時>.zip` |
-| 基準 | 今のビルドマシン | `scripts\Invoke-Build.ps1`（Spec なし） | `baseline\<構成>-<プラットフォーム>.json` |
-| 1. 依存の仕分け | どこでも | `scripts\Step1-New-DependencyTriage.ps1` | `triage\triage.csv`（Decision 列を人が埋める） |
-| 2. バージョン固定 | どこでも | `scripts\Step2-New-BuildSpec.ps1` | `spec\build-spec.json`, `build.vsconfig`, `Directory.Build.props/.targets` |
-| 3. オフラインレイアウト | ネットにつながった PC | `scripts\Step3-New-VsLayout.ps1` | レイアウトフォルダと ISO |
-| 4. ホストで検証 | 今のビルドマシン | `scripts\Invoke-Build.ps1 -IsolateEnv` | 比較結果 `compare.md` |
-| 5. VM 化 | Hyper-V ホスト | `packer\build-vm.pkr.hcl` → `scripts\Invoke-VmBuild.ps1` | VHDX と、VM でビルドした成果物の比較結果 |
+| ステップ | run.cmd のフェーズ | どこで実行 | スクリプト | できるもの（`work\<名前>\` の下） |
+|---|---|---|---|---|
+| 0. 棚卸し | Inventory | 今のビルドマシン | `scripts\Collect-BuildEnv.ps1` | `inventory\<PC名>_<日時>.zip` |
+| 基準 | Baseline | 今のビルドマシン | `scripts\Invoke-Build.ps1`（Spec なし） | `baseline\<構成>-<プラットフォーム>.json` |
+| 1. 依存の仕分け | Triage | どこでも | `scripts\Step1-New-DependencyTriage.ps1` | `triage\triage.csv`（Decision 列を人が埋める） |
+| 2. バージョン固定 | Spec | どこでも | `scripts\Step2-New-BuildSpec.ps1` | `spec\build-spec.json`, `build.vsconfig`, `Directory.Build.props/.targets` |
+| 3. オフラインレイアウト | Layout | ネットにつながった PC | `scripts\Step3-New-VsLayout.ps1` | レイアウトフォルダと ISO、`vm.pkrvars.hcl` |
+| 4. ホストで検証 | HostVerify | 今のビルドマシン | `scripts\Invoke-Build.ps1 -IsolateEnv` | `host-verify\<構成>\compare.md` |
+| 5. VM 化 | VmImage → VmBuild | Hyper-V ホスト | `packer\build-vm.pkr.hcl` → `scripts\Invoke-VmBuild.ps1` | VHDX と、`vm-build\` の比較結果 |
+| 判定 | Status（毎回） | どこでも | `run.ps1` | `STATUS.md` |
 
-スクリプトはどれも Windows PowerShell 5.1 で動くように書いています。実行するときは `powershell -NoProfile -ExecutionPolicy Bypass -File <スクリプト> ...` で起動してください。
+スクリプトはどれも Windows PowerShell 5.1 で動くように書いています。単体で実行するときは `powershell -NoProfile -ExecutionPolicy Bypass -File <スクリプト> ...` で起動してください。
 
 ---
 
@@ -32,6 +35,44 @@ Copy-Item .\baseline-build\Release-x64\report.json   .\baseline\Release-x64.json
 ```
 
 基準は、同じ `Invoke-Build.ps1` で作るのがポイントです。成果物の集め方（ファイルの相対パス）がそろうので、あとの比較が正確になります。`baseline-build` には成果物そのもの（exe/dll/pdb）も残るので、一緒に保管してください。
+
+### Collect-BuildEnv.ps1 の詳細
+
+主なパラメーター: `-Solution` / `-Configuration` / `-Platform`（どちらも複数指定可）/ `-Target`（既定 `Rebuild`）/ `-OutputRoot` / `-RepoRoot`（既定は .sln のフォルダ）/ `-SkipBuild` / `-SkipVsConfigExport` / `-NoZip` / `-ExtraMSBuildArgs`
+
+設計方針:
+
+- **止まらない**: 各ステップは独立していて、失敗やツールの不在（winget がない、VS2015 以前で vswhere がない など）は `errors.log` に記録して次へ進みます。結果は `summary.json` と画面の最後にまとめて出ます。
+- **1フォルダ + zip**: `<OutputRoot>\<PC名>_<日時>\` に集め、同名の `.zip` も作ります。
+- **「入っているもの」と「使われたもの」を分ける**: 段階1は `1-installed\`、段階2は `2-build\` に出力します。最終的に Packer に書くべきなのは、両者を突き合わせて「実際に使われたもの」です。
+- **要確認リストを別ファイルに**: リポジトリ・VS・Windows SDK・Windows 以外を参照しているものだけを `*-to-check.csv` に抜き出します。
+
+| ファイル | 内容 |
+|---|---|
+| `1-installed\system\system.json`, `hotfixes.csv` | OS のビルド番号、ロケール、コードページ、CPU、適用済み KB |
+| `1-installed\visualstudio\vswhere.json`, `vs-instances.csv` | VS のバージョンとチャネル |
+| `1-installed\visualstudio\*.vsconfig` | インストール済みコンポーネント |
+| `1-installed\visualstudio\vs-legacy-registry.csv` | VS2015 以前（vswhere に出ないもの） |
+| `1-installed\toolsets-sdks\msvc-toolsets.csv` | MSVC のバージョン、ATL/MFC の有無、既定のツールセット、v140 などの旧ツールセット |
+| `1-installed\toolsets-sdks\windows-sdks.csv` | Windows 10/11 SDK（Include/Lib/bin のバージョン）、v7.1A などの旧 SDK |
+| `1-installed\software\uninstall-registry.csv`, `winget-export.json`, `get-package.csv` | その他のソフト（サードパーティ SDK、再頒布パッケージ、署名ツールなど） |
+| `2-build\environment\env-*.csv`, `path-entries.csv` | 環境変数（Process / Machine / User）、PATH の各エントリと存在チェック |
+| `2-build\projects\project-settings.csv` | vcxproj/props の主要設定（PlatformToolset、SDK バージョン、UseOfMfc、CharacterSet、include/lib、ビルドイベントなど）と、その Condition |
+| `2-build\projects\external-references(-to-check).csv` | プロジェクトファイル内の絶対パス、UNC パス、`$(Registry:...)`、環境変数の参照（行番号付き） |
+| `2-build\projects\ancestor-directory-build-files.txt` | リポジトリより上のフォルダにある Directory.Build.props/targets |
+| `2-build\build-logs\<構成>.binlog` | **本当の仕様**。MSBuild Structured Log Viewer で開く |
+| `2-build\build-logs\<構成>.detailed.log`, `build-results.csv` | テキストのログと終了コード |
+| `2-build\build-logs\tools-used.csv` | 実際に呼ばれた cl.exe や link.exe などのパスとファイルバージョン |
+| `2-build\build-logs\tool-commandlines.csv` | 実際に使われたコマンドライン |
+| `2-build\build-logs\paths-used(-to-check).csv` | ログに出てきたディレクトリの分類（Repo / VisualStudio / WindowsSDK / UNC / OTHER(要確認) など） |
+
+注意点:
+
+- 既定のターゲットは `Rebuild` です。全コマンドラインをログに残すためですが、今ある成果物は上書きされます。
+- テキストログからのパス抽出は正規表現による目安です。正確な情報は binlog で確認してください。
+- 実行時にしか分からない依存（ビルドイベントのバッチが読むレジストリ、`#import` が参照する COM の登録、ネットワークドライブのマッピングなど）は静的解析では拾い切れません。`tool-commandlines.csv` とビルドイベント（`project-settings.csv` の `Command` 行）を目で確認してください。
+- 出力には環境変数がそのまま入ります。トークンなどの機密情報が含まれる場合は、zip を共有する前に確認してください。
+- VS Installer が自身の更新を求めた場合、.vsconfig のエクスポートが失敗することがあります。その場合は `errors.log` に記録されます。
 
 ---
 

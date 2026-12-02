@@ -1,233 +1,212 @@
-# 別のプロジェクトで実行する手順（実行記録つき）
+# 実行手順書
 
-`targets\MFCApplication1` で実際にステップ0〜4を実行した手順と、そこで分かった注意点をまとめたものです。別の VS プロジェクトに対して同じことをするときは、上から順に実行してください。ステップ5（VM 化）は、必要なものと実行するコマンドを最後にまとめています。
+このリポジトリを clone し、`targets\<名前>\` に対象のソースを置いて、`run.cmd` を順に実行します。
+各ステップの考え方や、個々のスクリプトの詳細は [GUIDE.md](GUIDE.md) を参照してください。
 
-各ステップの考え方や出力の詳細は [GUIDE.md](GUIDE.md) を参照してください。
-
-コマンドの `<名前>` は対象プロジェクトの名前（例: `MyApp`）、`<ソリューション>` は `.sln` または `.slnx` のファイル名に置き換えます。
-
----
-
-## 実行前の準備
-
-- **PowerShell の起動方法**: Windows PowerShell 5.1 を使い、スクリプトは `powershell -NoProfile -ExecutionPolicy Bypass -File <スクリプト> ...` で起動します（ExecutionPolicy が Restricted のままでも動きます）。
-- **普通の PowerShell から実行する**: Claude Code などのツールのシェルから実行すると、そのツールの環境変数（`CLAUDE_*` など）が棚卸し結果に混ざります。棚卸し（ステップ0）は、普段ビルドに使う環境のシェルから実行してください。
-- **対象のソースを置く**: `targets\<名前>\` に clone します（[targets/README.md](../targets/README.md)）。
-  - ただし、元のビルドマシンで棚卸しをする場合は、元の場所のまま実行してください。vcxproj に絶対パスがあると、場所を移しただけで結果が変わります。
-- **出力先をプロジェクトごとに分ける**: ステップ1・2の出力（`triage\`、`spec\`）は、棚卸しの zip と同じフォルダに作られます。既定のままだと、別のプロジェクトを実行したときに上書きされます。下のコマンドのように、棚卸しの `-OutputRoot` を `scripts\inventory\<名前>` にしてください（`scripts\inventory\` は git の管理外です）。
-- **ソリューションプラットフォームの名前を確認する**: `-Platform` には、ソリューション側のプラットフォーム名を指定します。VS のテンプレートで作ったソリューションでは、32bit は `Win32` ではなく `x86` のことが多いです。`.sln` の `GlobalSection(SolutionConfigurationPlatforms)` か、`.slnx` の `<Platform Name=...>` を確認してください。
-- **全構成がビルドできることを確認する**: 棚卸しの前に、対象にする全構成が今の環境でビルドできることを確かめます。MFCApplication1 では、`Dll1` への追加インクルードディレクトリが Debug|x64 にしか設定されておらず、ほかの3構成が失敗しました。こうした設定漏れは、基準を作る前にソース側で直しておきます。
+- **たたくのは `run.cmd` だけ**です。`scripts\` の個々のスクリプトを直接呼ぶ必要はありません。
+- **確認するのは `work\<名前>\STATUS.md` だけ**です。`run.cmd` は毎回、最後に結果を自動で判定して書き出します（判定だけなら `run.cmd <名前> Status`）。
+- 人の作業が必要なのは、STATUS.md に `TODO` / `WARN` / `FAIL` と出た行だけです。
 
 ---
 
-## ステップ0: 棚卸し
+## 全体の流れ
+
+| # | コマンド | どこで | 人の作業 |
+|---|---|---|---|
+| 1 | `run.cmd <名前>` | 今のビルドマシン | なし（棚卸し → 基準 → 仕分け表 → 仕様 → ホスト検証 を一気に実行） |
+| 2 | — | — | STATUS.md の TODO を片づける（仕分け表の Decision、spec.md の要確認） |
+| 3 | `run.cmd <名前> Layout -Bootstrapper <exe>` | ネットにつながった PC | ブートストラッパーのダウンロード |
+| 4 | `run.cmd <名前> VmImage` | Hyper-V ホスト（管理者） | `work\<名前>\vm.pkrvars.hcl` の Windows ISO の欄を埋める |
+| 5 | `run.cmd <名前> VmBuild` | Hyper-V ホスト（管理者） | VM の Administrator のパスワード入力 |
+
+STATUS.md の判定:
+
+| 判定 | 意味 |
+|---|---|
+| `OK` | 自動で確認済み。見なくてよい |
+| `FAIL` | 失敗。内容欄のファイルを見て直し、そのフェーズを再実行する |
+| `TODO` | 人の判断が必要 |
+| `WARN` | 古い結果が残っている（棚卸しをやり直したのに仕様が古い、など） |
+| `NOTYET` | まだ実行していないフェーズ。「次のフェーズ」にコマンドが出る |
+| `INFO` | 参考情報（固定する版、使われた cl.exe の版など） |
+
+終了コードは、フェーズが失敗したか `FAIL` が1つでもあれば 1、それ以外は 0 です。
+
+---
+
+## 準備
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Collect-BuildEnv.ps1 `
-    -Solution .\targets\<名前>\<ソリューション> -Configuration Debug,Release -Platform x64,x86 `
-    -OutputRoot .\scripts\inventory\<名前>
+git clone <このリポジトリの URL> build-env-inventory
+cd build-env-inventory
+git clone <対象リポジトリの URL> targets\<名前>
 ```
 
-- 出力は `scripts\inventory\<名前>\<PC名>_<日時>\` と、同じ名前の `.zip` です。
-- 管理者でない場合、.vsconfig の書き出しで UAC の確認が出ます。承認してください（`-SkipVsConfigExport` を付ければ省略できます）。
-- 既定のターゲットは `Rebuild` なので、今ある成果物は上書きされます。
-- 結果の確認:
-  - `summary.json`: 全ステップが `OK` か。
-  - `2-build\build-logs\build-results.csv`: 全構成の `ExitCode` が 0 か。
-  - `2-build\build-logs\tools-used.csv`: 実際に使われた cl.exe と link.exe のバージョン。
-  - `*-to-check.csv`: 要確認の項目。PATH 環境変数の各エントリもここに出ますが、ビルドの依存ではありません。
+- **普通のターミナルから実行する**: Claude Code などのツールのシェルから実行すると、そのツールの環境変数が棚卸し結果に混ざります。普段ビルドしている環境のターミナル（PowerShell 5.1 / 7 どちらでも可）から実行してください。
+- **管理者で実行すると完全に無人になります**: 一般ユーザーだと、棚卸し中の .vsconfig の書き出しで UAC の確認が1回出ます。出したくなければ `-SkipVsConfigExport` を付けます（その場合、`removed-components.txt` は作られません）。
+- **全構成がビルドできることを先に確かめる**: 棚卸しの前に、対象の全構成が今の環境でビルドできる状態にしておきます。MFCApplication1 では、`Dll1` への追加インクルードディレクトリが Debug|x64 にしか設定されておらず、ほかの3構成が失敗しました。
+- **このリポジトリのルートに `Directory.Build.props` / `.targets` を置かない**: MSBuild が上位フォルダから自動で読み込み、`targets\` 配下のビルドに効いてしまいます（STATUS.md で `FAIL` になります）。
 
-**MFCApplication1 の結果:** VS Community 2026 18.12.1、MSVC 14.52.37025（v145）、Windows SDK 10.0.26100.0。プロジェクトファイル内の外部参照も、上位フォルダの Directory.Build.props/targets もありませんでした。
+### 自動で決まるもの（`work\<名前>\target.json`）
+
+初回の実行で次の値を決めて `target.json` に保存し、2回目からはそれを使います。変えたいときは、オプションで指定し直すか `target.json` を直接書き換えます。
+
+| 値 | 決め方 | 指定し直すとき |
+|---|---|---|
+| ソリューション | `targets\<名前>\` の下の `.sln` / `.slnx`（直下に1つあればそれ。複数あるとエラー） | `-Solution sub\MyApp.sln` |
+| 構成 | ソリューションに書かれているもの | `-Configuration Release` |
+| プラットフォーム | ソリューションに書かれているもの（32bit は `x86` のことが多い） | `-Platform x64,x86` |
+
+### 出力先（`work\<名前>\`、git の管理外）
+
+```
+work\<名前>\
+  STATUS.md         判定結果 (毎回更新)
+  target.json       上の設定と、置いた仕様ファイルのハッシュ
+  inventory\        ステップ0: <PC名>_<日時>\ と .zip
+  baseline-build\   基準ビルドの成果物とログ
+  baseline\         基準レポート (<構成>-<プラットフォーム>.json)
+  triage\           ステップ1: triage.csv (人が Decision を埋める)
+  spec\             ステップ2: build-spec.json, build.vsconfig, Directory.Build.props/.targets, spec.md
+  host-verify\      ステップ4: <構成>\compare.md
+  vm.pkrvars.hcl    ステップ5: Packer の変数 (Layout で作られる)
+  vm-build\         ステップ5: VM ビルドの成果物と compare.md
+```
 
 ---
 
-## ステップ1: 依存の仕分け
+## 1. 今のビルドマシンで一気に実行する
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Step1-New-DependencyTriage.ps1 `
-    -InventoryPath .\scripts\inventory\<名前>\<PC名>_<日時>.zip
+.\run.cmd <名前>
 ```
 
-- 出力は `scripts\inventory\<名前>\triage\triage.csv` です。
-- `Decision` 列を1行ずつ埋めます（`Repo` / `Package` / `Image` / `Props` / `Remove` / `OK`）。判断の理由は `Notes` 列に書き足しておくと、あとで見直せます。
+フェーズ `All` として、次を順に実行します。済んでいるものは飛ばすので、途中で失敗しても、直して同じコマンドを実行し直せば続きから進みます。
+
+| フェーズ | 中身 | 飛ばす条件 |
+|---|---|---|
+| Inventory | ステップ0 棚卸し（`Collect-BuildEnv.ps1`。**Rebuild** するので今ある成果物は上書き） | 棚卸しの zip がある |
+| Baseline | 仕様ファイルを外した状態でビルドし、基準レポートを作る | 全構成の基準がある |
+| Triage | ステップ1 仕分け表。前回の Decision / Owner / Notes は引き継ぐ | 飛ばさない |
+| Spec | ステップ2 バージョン固定の仕様 | 最新の棚卸しから作ってある |
+| HostVerify | ステップ4 仕様ファイルを置き、環境変数と PATH を絞ってビルドし、基準と比べる | 飛ばさない |
+
+- フェーズ名を指定すると、そのフェーズだけを必ず実行します（例: `.\run.cmd <名前> Inventory` で棚卸しをやり直す）。`-Force` を付けると、`All` でも全部やり直します。
+- **仕様ファイル（`Directory.Build.props` / `.targets`）の出し入れは自動です。** HostVerify でソリューションのフォルダに置き、Inventory と Baseline の前には外します。外すのは「run.ps1 が置いたまま手を加えていないもの」だけで、プロジェクトにもともとあるファイルには触りません。
+  - プロジェクトにもともと `Directory.Build.props` / `.targets` がある場合、HostVerify はエラーで止まります。`work\<名前>\spec\` の中身を手で統合してから、もう一度実行してください。統合したファイルはそれ以降そのまま使います。
+- 仕様を作り直すと、前回の `spec\` は `spec.bak-<日時>\` に退避されます（`build.vsconfig` を手で直していた場合に戻せるように）。
+
+**ここで自動で確認されること**（STATUS.md の `OK` の行）
+
+- 棚卸しの全ステップが成功し、全構成のビルドが通ったこと
+- プロジェクトファイルに外部への絶対パスなどの参照がないこと（あれば `TODO`。`targets\` に置いた時点で、元の場所とはビルド結果が変わりうる）
+- 上位フォルダの `Directory.Build.*` が効いていないこと
+- 全構成の基準があること
+- 仕様が最新の棚卸しから作られていること
+- ホスト検証で全構成の成果物が `Match` か `Identical` であること（仕様のガード `BuildEnvGuard` があるので、ビルドが通った時点で、固定した MSVC / SDK / ツールセットが効いていることも確認済み）
+
+**ホスト検証で確かめられないこと**: 同じマシンの同じ VS を使うので、別のマシンで同じ成果物になるか、レイアウトから入れた Build Tools だけでビルドできるか、レジストリやインストール済みのソフトへの依存がないかは分かりません。これらはステップ5で確かめます。
+
+---
+
+## 2. 人が判断するもの
+
+STATUS.md の「対応が必要なもの」に出たものを片づけます。終わったら `.\run.cmd <名前> Status` で `TODO` が消えたことを確認します。
+
+**仕分け表 `work\<名前>\triage\triage.csv`** — `Decision` 列を全行埋めます（`Repo` / `Package` / `Image` / `Props` / `Remove` / `OK`）。意味は [GUIDE.md](GUIDE.md#1-外部依存の仕分け) を参照してください。
+
+- Excel で編集したら「CSV UTF-8」形式で保存します。
+- 判断は再実行しても消えません（Kind と Item が同じ行に引き継がれます）。棚卸しをやり直して検出されなくなった行は `triage.prev.csv` に残ります。
 - 判断の目安（MFCApplication1 での判断）:
   - `BuildLogPath` で、PATH 環境変数がログに出ただけのもの（Git、JDK など）→ `Remove`
   - `HTML Help Workshop` → `Remove`（MSBuild の VC 設定が既定で検索パスに入れているだけ）
-  - `UNC(network)` に分類された `\\?\...` や `\\ImportAfter\...` → `Remove`（スクリプトの誤判定で、ネットワーク参照ではない）
+  - `UNC(network)` に分類された `\\?\...` や `\\ImportAfter\...` → `Remove`（スクリプトの誤判定）
   - 一時フォルダ → `OK`
-  - `Locale` → `Image`（VM の言語とロケールを合わせる）
-- Excel で編集して保存し直す場合は、文字化けを防ぐため「CSV UTF-8」形式で保存してください。
-- `Image` にしたものは、ステップ5で `packer\deps\` に置き、`packer\deps\install.ps1` にインストール手順を書きます。
+  - `Locale` → `Image`（VM の言語とロケールは `vm.pkrvars.hcl` に自動で入ります）
+- `Image` にしたもの（Locale 以外）は、STATUS.md に `TODO` として残ります。`packer\deps\` に置き、`packer\deps\install.ps1` に手順を書きます。
+
+**仕様 `work\<名前>\spec\spec.md` の「要確認」** — STATUS.md にそのまま転記されます。VS 2022（v143）/ VS 2026（v145）で、ツールセットと MSVC がそれぞれ1つなら、通常は「なし」です。
+
+**`build.vsconfig`**（任意）— `removed-components.txt` は、ビルドに使った VS から外したコンポーネントの一覧です。足りないものがあればステップ5の VM ビルドで失敗するので、そのときに `build.vsconfig` に戻します。
 
 ---
 
-## ステップ2: バージョン固定の仕様
+## 3. オフラインレイアウト
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Step2-New-BuildSpec.ps1 `
-    -InventoryPath .\scripts\inventory\<名前>\<PC名>_<日時>.zip
-```
-
-- 出力は `scripts\inventory\<名前>\spec\` です。まず `spec.md` の「要確認」を読みます。
-- VS 2022（v143）と VS 2026（v145）では、ツールセットと MSVC がそれぞれ1つなら `VCToolsVersion` も自動で固定されます。それ以外の組み合わせでは固定されないので、`spec.md` の指示に従って確認してください。
-- `build.vsconfig` が最小構成です。`removed-components.txt` は、ビルドに使った VS から外したコンポーネントの一覧です。必要なものがあれば `build.vsconfig` に戻します。
-
----
-
-## ステップ3: オフラインレイアウト
-
-1. **ブートストラッパーを入手する**: VS のリリース履歴ページで、`spec.md` に書かれた版の行にある Build Tools のリンクからダウンロードします。
+1. **ブートストラッパーを入手する**: VS のリリース履歴ページで、STATUS.md の「固定する版」の VS の行にある Build Tools のリンクからダウンロードします。
    - VS 2026: https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-history
    - VS 2022: https://learn.microsoft.com/en-us/visualstudio/releases/2022/release-history
    - `https://aka.ms/vs/stable/vs_buildtools.exe` などの固定でないリンクは使わないでください。最新版が入ってしまいます。
-2. **ダウンロードしたファイルを確認する**:
+2. **実行する**（ネットワークにつながった PC で）:
 
 ```powershell
-$f = Get-Item C:\VSLayout\vs_buildtools_<版>.exe
-$f.VersionInfo.ProductVersion                       # spec.md の VS の版と一致すること
-(Get-AuthenticodeSignature $f).Status               # Valid であること (署名者は Microsoft Corporation)
-(Get-FileHash $f -Algorithm SHA256).Hash            # ダウンロード URL の途中にある 64 桁のハッシュと一致すること
+.\run.cmd <名前> Layout -Bootstrapper C:\VSLayout\vs_buildtools_<版>.exe -BootstrapperSha256 <ダウンロード URL の途中にある 64 桁>
 ```
 
-3. **レイアウトを作る**:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Step3-New-VsLayout.ps1 `
-    -Bootstrapper C:\VSLayout\vs_buildtools_<版>.exe -SpecDir .\scripts\inventory\<名前>\spec `
-    -LayoutPath C:\VSLayout\BuildTools_<版> -IsoPath C:\VSLayout\BuildTools_<版>.iso
-```
-
-- `-IsoPath` を付けるには Windows ADK の `oscdimg.exe` が必要です。ない場合は `-IsoPath` を外して実行し、ISO はあとで作れます（下の「ステップ5の準備」を参照）。
-- ISO はステップ5の Packer で使います。
+- 自動で行うこと: 署名が Microsoft Corporation の Valid であることの確認、SHA256 の照合（`-BootstrapperSha256` を付けたとき）、版と仕様の照合、レイアウトの作成と `--verify`、ISO の作成（Windows ADK の `oscdimg.exe` があるとき）、`work\<名前>\vm.pkrvars.hcl` の作成。
+- 作成先の既定は `C:\VSLayout\BuildTools_<版>\` と同名の `.iso` です。変えるときは `-LayoutPath` を付けます（`target.json` に記録されます）。
+- `oscdimg.exe` がなかった場合は、Windows ADK の Deployment Tools を入れて同じコマンドをもう一度実行すれば ISO も作られます。
 - MFCApplication1 では、6コンポーネント＋言語パック ja-JP / en-US で 651 ファイル、1.99 GB でした。
-- 結果の確認: 最後に `--verify` が実行されます。`%TEMP%\dd_setup_*.log` の末尾が `Verification completed. No problem was found.` なら正常です。
 
 ---
 
-## ステップ4: ホストで検証
+## 4. VM イメージ（未検証）
 
-**① 基準を作る**（仕様ファイルを置く「前」に、今の環境のままビルドする）
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Invoke-Build.ps1 `
-    -Solution .\targets\<名前>\<ソリューション> -Configuration Debug,Release -Platform x64,x86 `
-    -ArtifactsDir .\scripts\inventory\<名前>\baseline-build
-
-New-Item -ItemType Directory -Force .\scripts\inventory\<名前>\baseline | Out-Null
-foreach ($t in 'Debug-x64', 'Debug-x86', 'Release-x64', 'Release-x86') {
-    Copy-Item ".\scripts\inventory\<名前>\baseline-build\$t\report.json" ".\scripts\inventory\<名前>\baseline\$t.json"
-}
-```
-
-- 対象のソリューションのフォルダに、`Directory.Build.props` / `.targets` がまだ置かれていないことを確認してから実行します。
-
-**② 仕様ファイルを置いて、環境を絞ってビルドし、基準と比べる**
-
-```powershell
-Copy-Item .\scripts\inventory\<名前>\spec\Directory.Build.props, .\scripts\inventory\<名前>\spec\Directory.Build.targets .\targets\<名前>\
-
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Invoke-Build.ps1 `
-    -Solution .\targets\<名前>\<ソリューション> -Configuration Debug,Release -Platform x64,x86 `
-    -Spec .\scripts\inventory\<名前>\spec\build-spec.json -BaselineDir .\scripts\inventory\<名前>\baseline `
-    -ArtifactsDir .\scripts\inventory\<名前>\host-verify -IsolateEnv
-```
-
-- 仕様ファイルは、ソリューションのあるフォルダに置きます。すでに Directory.Build.props/targets がある場合は、中身を統合してください。
-- 結果は `host-verify\<構成>\compare.md` です。全ファイルが `Match` か `Identical` なら合格で、終了コードは 0 になります。
-- 固定した値が効いているかは、次のコマンドで確認できます。
-
-```powershell
-& "<MSBuild.exe のパス>" .\targets\<名前>\<プロジェクト>\<プロジェクト>.vcxproj /p:Configuration=Release /p:Platform=x64 `
-    -getProperty:VCToolsVersion -getProperty:WindowsTargetPlatformVersion -getProperty:PlatformToolset -nologo
-```
-
-**ステップ4で確かめられること・確かめられないこと**
-- 確かめられること: 仕様ファイルで固定した値が効いていて、成果物が変わらないこと。ビルドが、外した環境変数や PATH 上のツールに依存していないこと。
-- 確かめられないこと: 同じマシンの同じ VS を使うので、別のマシンで同じ成果物になるかは分かりません。レイアウトから入れた Build Tools だけでビルドできるかも分かりません。レジストリやインストール済みのソフトへの依存も残ったままです。これらはステップ5で確かめます。
-
-**MFCApplication1 の結果:** 4構成とも `Dll1.dll` と `MFCApplication1.exe` が `Match`（サイズ、リンカーのバージョン、依存 DLL、インポート、ファイルバージョンが一致）。
-
----
-
-## ステップ5: VM 化（未実行）
-
-### 必要なもの
+**必要なもの**
 
 | 必要なもの | 内容 |
 |---|---|
-| Hyper-V が使えるホスト | Windows 10/11 Pro・Enterprise・Education、または Windows Server。**Windows 11 Home では Hyper-V を使えません。** 管理者権限で実行します。CPU の仮想化支援（BIOS/UEFI で有効）も必要です |
-| ホストの資源 | VM 1台につきメモリ 8 GB 程度（`memory_mb` で変更可）、ディスクは Windows ＋ Build Tools で数十 GB。Packer の出力と差分ディスクの分の空きも必要です |
-| Packer | HashiCorp 公式から入手し、PATH に通します。Hyper-V プラグインは `packer init` で入ります |
-| Windows ADK の `oscdimg.exe` | Deployment Tools だけ入れれば足ります。Packer が autounattend.xml の ISO を作るのに使うので、PATH に通します |
-| VM に入れる Windows の ISO | 例: Windows Server 2022/2025（評価版は Microsoft Evaluation Center から入手でき、180日間使えます）。SHA256 と、install.wim 内のイメージ名を控えておきます |
-| レイアウトの ISO | ステップ3で `-IsoPath` を付けて作ったもの |
-| ステップ1で `Image` にしたもの | `packer\deps\` に置き、`packer\deps\install.ps1` に手順を書きます |
+| Hyper-V が使えるホスト | Windows 10/11 Pro・Enterprise・Education、または Windows Server。**Windows 11 Home では使えません。** CPU の仮想化支援も必要。管理者で実行します |
+| ホストの資源 | VM 1台につきメモリ 8 GB 程度、ディスクは数十 GB |
+| Packer | PATH に通す。Hyper-V プラグインは自動で入ります |
+| Windows ADK の `oscdimg.exe` | PATH に通す（Packer が autounattend.xml の ISO を作るのに使う） |
+| VM に入れる Windows の ISO | 例: Windows Server 2022/2025 の評価版 |
+| レイアウトの ISO | ステップ3で作ったもの（`vm.pkrvars.hcl` に自動で入っています） |
 
-### 準備
+**手順**
 
-1. **レイアウトの ISO を作る**（ステップ3で作らなかった場合）:
-
-```powershell
-& "${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe" `
-    -m -o -u2 -udfver102 -lVSLAYOUT C:\VSLayout\BuildTools_<版> C:\VSLayout\BuildTools_<版>.iso
-```
-
-2. **Windows の ISO の情報を控える**:
+1. `work\<名前>\vm.pkrvars.hcl` の `REPLACE_ME` を埋めます（Windows の ISO の3項目）。ロケール、タイムゾーン、レイアウトの ISO、VM 名は仕様から自動で入っています。
 
 ```powershell
-(Get-FileHash D:\iso\<Windows>.iso -Algorithm SHA256).Hash        # iso_checksum に使う
+(Get-FileHash D:\iso\<Windows>.iso -Algorithm SHA256).Hash        # iso_checksum
 $m = Mount-DiskImage D:\iso\<Windows>.iso -PassThru
-$d = ($m | Get-Volume).DriveLetter
-dism /Get-WimInfo /WimFile:${d}:\sources\install.wim              # image_name に使う「名前」
+dism /Get-WimInfo /WimFile:"$(($m | Get-Volume).DriveLetter):\sources\install.wim"   # image_name
 Dismount-DiskImage D:\iso\<Windows>.iso
 ```
 
-3. **変数ファイルを作る**: `packer\example.pkrvars.hcl` をコピーして `packer\<名前>.pkrvars.hcl` にし、値を埋めます。
-   - `iso_url`、`iso_checksum`（`"sha256:<ハッシュ>"`）、`image_name`
-   - `layout_iso`: レイアウトの ISO
-   - `vm_name`: 例 `msvc-build-18-12-1`
-   - `ui_language`、`system_locale`、`input_locale`、`time_zone`: `build-spec.json` の `Os` に合わせる（MFCApplication1 では ja-JP / ACP 932 / Tokyo Standard Time）
-   - `switch_name`: 既定は `Default Switch`（Packer 実行中だけネットワークを使います）
-4. **autounattend を確認する**: `packer\autounattend.xml.pkrtpl` は、Windows Server を Administrator で使う前提です。Windows 10/11 を入れる場合は、ローカルアカウントの作成（`LocalAccounts`）や TPM の設定が必要になることがあります。
-
-### 実行するコマンド
-
-**① VM イメージを作る**（Hyper-V ホストの管理者 PowerShell で）
+2. 実行します（管理者 PowerShell）:
 
 ```powershell
-cd .\packer
 $env:PKR_VAR_admin_password = '<強いパスワード>'
-packer init .
-packer build -var-file=<名前>.pkrvars.hcl .
+.\run.cmd <名前> VmImage
 ```
 
-- Windows の無人インストール → Build Tools のインストール → deps のインストール → VM 内での棚卸し、の順に進みます。
-- DVD から起動しない場合は、`build-vm.pkr.hcl` の `boot_wait` を調整してください。
-- 出力は `packer\output-<vm_name>\`（VHDX）と `packer\output-<vm_name>-vm-inventory.zip` です。
+- できた VHDX のパスは `target.json` に記録され、次の VmBuild で使われます。
+- `packer\autounattend.xml.pkrtpl` は Windows Server を Administrator で使う前提です。Windows 10/11 では `LocalAccounts` や TPM の設定が必要になることがあります。DVD から起動しない場合は `packer\build-vm.pkr.hcl` の `boot_wait` を調整します。
+- Packer の出力 `packer\output-<vm_name>-vm-inventory.zip`（VM の中で取った棚卸し）は、ステップ0の結果と `msvc-toolsets.csv`、`windows-sdks.csv`、`system.json` を見比べてください。
 
-**② VM の棚卸しと、ステップ0の棚卸しを比べる**
+---
 
-`output-<vm_name>-vm-inventory.zip` と、ステップ0の zip とで、次のファイルを見比べます。
-- `1-installed\toolsets-sdks\msvc-toolsets.csv`: MSVC のバージョン
-- `1-installed\toolsets-sdks\windows-sdks.csv`: Windows SDK のバージョン
-- `1-installed\system\system.json`: ロケール
-
-**③ VM でビルドして基準と比べる**
+## 5. VM でビルドして比べる（未検証）
 
 ```powershell
-$cred = Get-Credential Administrator
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Invoke-VmBuild.ps1 `
-    -ParentVhdx '<リポジトリ>\packer\output-<vm_name>\Virtual Hard Disks\<vm_name>.vhdx' `
-    -SourceDir .\targets\<名前> -Solution <ソリューション> -Configuration Debug,Release -Platform x64,x86 `
-    -Spec .\scripts\inventory\<名前>\spec\build-spec.json -BaselineDir .\scripts\inventory\<名前>\baseline `
-    -OutDir .\scripts\inventory\<名前>\vm-build -Credential $cred
+.\run.cmd <名前> VmBuild
 ```
 
-- `-File` で起動すると `-Credential` を渡せないので、管理者 PowerShell で `Set-ExecutionPolicy -Scope Process Bypass` を実行してから、`.\scripts\Invoke-VmBuild.ps1 ...` と直接呼んでも構いません。
-- `-SourceDir` は、Directory.Build.props/targets を置いた状態のソリューションのフォルダです。
-- 親の VHDX から差分ディスクを作り、ネットワークアダプターなしの VM でビルドして、終わったら VM ごと削除します。親の VHDX は読み取り専用にしておくと安全です。
-- 結果は `vm-build\<VM名>\` の `compare.md` です。全構成が `Match` 以上なら、移行は完了です。
+- VM の Administrator のパスワードを聞かれます。VHDX を別に作った場合は `-ParentVhdx <パス>` を付けます。
+- 親の VHDX から差分ディスクを作り、ネットワークアダプターなしの VM でビルドし、終わったら VM ごと削除します。
+- STATUS.md の「5 VM」の全構成が `OK` なら、移行は完了です。
 
-### 未検証の点
+ステップ4・5のスクリプト（`build-vm.pkr.hcl`、`Install-FromLayout.ps1`、`Invoke-VmBuild.ps1`、`run.ps1` の VmImage / VmBuild）はまだ実行していません。最初の実行では各段階の出力を確認しながら進めてください。
 
-ステップ5のスクリプト（`build-vm.pkr.hcl`、`Install-FromLayout.ps1`、`Invoke-VmBuild.ps1`）は、まだ一度も実行していません。ステップ0〜4では、実機で動かして初めて分かった不具合がいくつもありました。最初の実行では、各段階の出力を確認しながら進めてください。
+---
+
+## 実行記録（MFCApplication1）
+
+- **ステップ0**: VS Community 2026 18.12.1、MSVC 14.52.37025（v145）、Windows SDK 10.0.26100.0。プロジェクトファイル内の外部参照も、上位フォルダの Directory.Build.props/targets もなし。
+- **ステップ1**: 上の「判断の目安」のとおり。
+- **ステップ2**: 要確認なし。
+- **ステップ3**: 651 ファイル、1.99 GB。`--verify` で問題なし。
+- **ステップ4**: 4構成とも `Dll1.dll` と `MFCApplication1.exe` が `Match`。`run.cmd` 経由でも同じ結果（2026-12-03、ソースのコピーで確認）。
+
+`run.cmd` を作る前の結果は `scripts\inventory\` に残っています（git の管理外）。新しい流れでやり直すときは、`targets\MFCApplication1\` に置いてある `Directory.Build.props` / `.targets` を先に削除してから `.\run.cmd MFCApplication1` を実行します（run.ps1 が置いたものではないので、自動では外しません）。
