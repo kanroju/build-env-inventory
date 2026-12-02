@@ -110,9 +110,16 @@ function Write-Json([string]$Path, $Obj) {
 function Invoke-Step([string]$Name, [scriptblock]$Body) {
     Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $Name)
     $sw = [Diagnostics.Stopwatch]::StartNew()
+    # ステップ内で $script:StepSkipReason = '理由'; return とすると SKIPPED 扱い
+    $script:StepSkipReason = $null
     try {
         & $Body
-        $Summary[$Name] = "OK ({0:n1}s)" -f $sw.Elapsed.TotalSeconds
+        if ($script:StepSkipReason) {
+            $Summary[$Name] = "SKIPPED: $($script:StepSkipReason)"
+            Write-Host "  SKIPPED: $($script:StepSkipReason)"
+        } else {
+            $Summary[$Name] = "OK ({0:n1}s)" -f $sw.Elapsed.TotalSeconds
+        }
     } catch {
         $msg = "[{0}] {1}`r`n{2}`r`n" -f $Name, $_.Exception.Message, $_.ScriptStackTrace
         Add-Content -Path $ErrorLog -Value $msg -Encoding UTF8
@@ -154,8 +161,9 @@ Invoke-Step 'System info' {
         IsAdmin        = $IsAdmin
         OSCaption      = $os.Caption
         OSVersion      = $os.Version
-        DisplayVersion = $cv.DisplayVersion
-        UBR            = $cv.UBR
+        DisplayVersion = $(if ($cv -and $cv.PSObject.Properties['DisplayVersion']) { $cv.DisplayVersion }
+                           elseif ($cv -and $cv.PSObject.Properties['ReleaseId']) { $cv.ReleaseId } else { '' })
+        UBR            = $(if ($cv -and $cv.PSObject.Properties['UBR']) { $cv.UBR } else { '' })
         OSArchitecture = $os.OSArchitecture
         Locale         = (Get-Culture).Name
         SystemLocale   = (Get-WinSystemLocale).Name
@@ -192,7 +200,7 @@ Invoke-Step 'Visual Studio (vswhere)' {
 }
 
 Invoke-Step 'Visual Studio (.vsconfig export)' {
-    if ($SkipVsConfigExport) { return }
+    if ($SkipVsConfigExport) { $script:StepSkipReason = '-SkipVsConfigExport 指定'; return }
     $installer = Join-Path $ProgramFilesX86 'Microsoft Visual Studio\Installer\setup.exe'
     if (-not (Test-Path $installer)) { throw "VS Installer (setup.exe) が見つかりません" }
     # 管理者なら --quiet (UIなし)、それ以外は --passive (進捗のみ表示・操作不要)
@@ -314,7 +322,7 @@ Invoke-Step 'Installed software (registry)' {
 
 Invoke-Step 'Installed software (winget)' {
     $winget = Get-Command winget -ErrorAction SilentlyContinue
-    if (-not $winget) { throw 'winget が見つかりません (スキップ)' }
+    if (-not $winget) { $script:StepSkipReason = 'winget が見つかりません'; return }
     $out = Join-Path $dirs.Software 'winget-export.json'
     & winget export -o $out --include-versions --accept-source-agreements --disable-interactivity 2>&1 |
         Out-File (Join-Path $dirs.Software 'winget-export.log') -Encoding UTF8
@@ -381,7 +389,7 @@ function Get-PathCategory([string]$p) {
 }
 
 Invoke-Step 'Project files (static analysis)' {
-    if (-not $RepoRoot) { throw '-Solution / -RepoRoot 未指定のためスキップ' }
+    if (-not $RepoRoot) { $script:StepSkipReason = '-Solution / -RepoRoot 未指定'; return }
     $script:ProjectFiles = @(Get-ChildItem $RepoRoot -Recurse -File -Include *.sln, *.slnx, *.vcxproj, *.vcxproj.filters, *.props, *.targets, *.csproj, *.vcproj, packages.config, vcpkg.json, nuget.config -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName -notmatch '\\(\.git|\.vs|packages|node_modules)\\' })
     Write-Csv (Join-Path $dirs.Projects 'project-files.csv') ($ProjectFiles | Select-Object FullName, Length, LastWriteTime)
@@ -468,8 +476,8 @@ Invoke-Step 'Project files (static analysis)' {
 # --- ビルド (binlog + 詳細ログ) ---------------------------------------------
 $BuildLogs = @()
 Invoke-Step 'Build (msbuild /bl)' {
-    if (-not $Solution) { throw '-Solution 未指定のためビルドをスキップ' }
-    if ($SkipBuild)     { throw '-SkipBuild 指定のためスキップ' }
+    if (-not $Solution) { $script:StepSkipReason = '-Solution 未指定'; return }
+    if ($SkipBuild)     { $script:StepSkipReason = '-SkipBuild 指定'; return }
 
     # MSBuild を探す: vswhere → PATH
     $msbuild = $null
@@ -502,6 +510,7 @@ Invoke-Step 'Build (msbuild /bl)' {
 }
 
 Invoke-Step 'Build log analysis' {
+    if (-not $Solution -or $SkipBuild) { $script:StepSkipReason = 'ビルドを実行していないため'; return }
     $logs = @($BuildLogs | Where-Object { Test-Path $_.TextLog })
     if (-not $logs) { throw '解析対象のビルドログがありません' }
     $tools = 'cl\.exe|link\.exe|lib\.exe|rc\.exe|mt\.exe|midl\.exe|signtool\.exe|cvtres\.exe|ml\.exe|ml64\.exe'
