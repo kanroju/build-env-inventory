@@ -340,7 +340,8 @@ if ($PackerDir -and $vmName) {
         $checks = @()
         if ($spec) {
             $vsVers = @($vvs | ForEach-Object { $_.InstallVersion })
-            $checks += [pscustomobject]@{ Item = 'Visual Studio'; Spec = $spec.VisualStudioVersion; Vm = ($vsVers -join ', '); Ok = ($vsVers -contains $spec.VisualStudioVersion) }
+            $checks += [pscustomobject]@{ Item = 'Visual Studio'; Spec = $spec.VisualStudioVersion; Vm = ($vsVers -join ', '); Ok = ($vsVers -contains $spec.VisualStudioVersion -or
+                            ($spec.VisualStudioVersion -like '15.9.*' -and @($vsVers -like '15.9.*').Count)) }   # VS 2017 は 15.9 まで一致すればよい (Install-FromLayout.ps1 と同じ)
             $msvc = @($vtl | ForEach-Object { $_.Version })
             $checks += [pscustomobject]@{ Item = 'MSVC'; Spec = $spec.MsvcToolsVersion; Vm = ($msvc -join ', '); Ok = ($msvc -contains $spec.MsvcToolsVersion) }
             $sdks = @($vsdk | ForEach-Object { $_.Version })

@@ -56,6 +56,9 @@ git clone <対象リポジトリの URL> targets\<名前>
 | ソリューション | `targets\<名前>\` の下の `.sln` / `.slnx`（直下に1つあればそれ。複数あるとエラー） | `-Solution sub\MyApp.sln` |
 | 構成 | ソリューションに書かれているもの | `-Configuration Release` |
 | プラットフォーム | ソリューションに書かれているもの（32bit は `x86` のことが多い） | `-Platform x64,x86` |
+| 使う VS | 入っている中で最新のもの | `-VsVersion 2017`（`2019` / `2022` / `2026`） |
+
+`-VsVersion` を前回と違う版にすると、`run.cmd <名前>` は棚卸しと基準からやり直します。VS 2017 / 2019 では `.slnx` を使えないので、`.sln` が必要です。
 
 ### 出力先（`work\<名前>\`、git の管理外）
 
@@ -130,7 +133,7 @@ STATUS.md の「対応が必要なもの」に出たものを片づけます。�
   - `Locale` → `Image`（VM の言語とロケールは `vm.pkrvars.hcl` に自動で入ります）
 - `Image` にしたもの（Locale 以外）は、STATUS.md に `TODO` として残ります。`packer\deps\` に置き、`packer\deps\install.ps1` に手順を書きます。
 
-**仕様 `work\<名前>\spec\spec.md` の「要確認」** — STATUS.md にそのまま転記されます。VS 2022（v143）/ VS 2026（v145）で、ツールセットと MSVC がそれぞれ1つなら、通常は「なし」です。
+**仕様 `work\<名前>\spec\spec.md` の「要確認」** — STATUS.md にそのまま転記されます。VS の標準のツールセット（2017 = v141、2019 = v142、2022 = v143、2026 = v145）だけを使い、MSVC が1つなら、通常は「なし」です。
 
 **`build.vsconfig`**（任意）— `removed-components.txt` は、ビルドに使った VS から外したコンポーネントの一覧です。足りないものがあればステップ5の VM ビルドで失敗するので、そのときに `build.vsconfig` に戻します。
 
@@ -141,7 +144,9 @@ STATUS.md の「対応が必要なもの」に出たものを片づけます。�
 1. **ブートストラッパーを入手する**: VS のリリース履歴ページで、STATUS.md の「固定する版」の VS の行にある Build Tools のリンクからダウンロードします。
    - VS 2026: https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-history
    - VS 2022: https://learn.microsoft.com/en-us/visualstudio/releases/2022/release-history
-   - `https://aka.ms/vs/stable/vs_buildtools.exe` などの固定でないリンクは使わないでください。最新版が入ってしまいます。
+   - VS 2019: https://learn.microsoft.com/en-us/visualstudio/releases/2019/history
+   - VS 2017: 版ごとのリンクを確認できていないので、15.9 の最新版 https://aka.ms/vs/15/release/vs_buildtools.exe を使います（これだけは固定でないリンクで構いません）。そのため、VM に入る VS の版は `15.9` まで一致すれば合格とし、MSVC と SDK は完全一致を確認します。
+   - VS 2017 以外では、`https://aka.ms/vs/stable/vs_buildtools.exe` などの固定でないリンクは使わないでください。最新版が入ってしまいます。
 2. **実行する**（ネットワークにつながった PC で）:
 
 ```powershell
@@ -203,6 +208,15 @@ $env:PKR_VAR_admin_password = '<強いパスワード>'
 - STATUS.md の「5 VM」の全構成が `OK` なら、移行は完了です。
 
 ステップ4・5のスクリプト（`build-vm.pkr.hcl`、`Install-FromLayout.ps1`、`Invoke-VmBuild.ps1`、`run.ps1` の VmImage / VmBuild）はまだ実行していません。最初の実行では各段階の出力を確認しながら進めてください。
+
+---
+
+## VS 2017 / 2019 の確認状況
+
+VS 2017 / 2019 の入った PC ではまだ実行していません。確認したのは、模擬の棚卸しデータからの仕様の生成と、Build Tools 2022 で v142 のプロジェクトをホスト検証まで通すことです。最初の実行では次を確認してください。
+
+- `.vsconfig` の書き出しが成功すること（STATUS.md の `summary.json` の行と `errors.log`）
+- レイアウトの作成でコンポーネント ID のエラーが出ないこと（VS 2017 / 2019 では `--config` の代わりに `--add` で渡しています）
 
 ---
 

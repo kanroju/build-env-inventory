@@ -84,25 +84,46 @@ $msvc = @($msvcVersions)[0]
 # --- VS インスタンス (cl.exe を含むもの) ---------------------------------------
 $vsInst = $null
 foreach ($i in $vs) { foreach ($c in $clPaths) { if ($c -like "$($i.installationPath)*") { $vsInst = $i } } }
+if (-not $vsInst) {   # v140 などは cl.exe が VS の外にあるので、ビルドに使った MSBuild の場所で決める
+    $p = Join-Path $inv '2-build\build-logs\msbuild-path.txt'
+    $msbuildPath = if (Test-Path $p) { Get-Content $p -TotalCount 1 -Encoding UTF8 }
+    foreach ($i in $vs) { if ("$msbuildPath" -like "$($i.installationPath)\*") { $vsInst = $i } }
+}
 if (-not $vsInst -and $vs.Count) { $vsInst = $vs | Sort-Object { [version]$_.installationVersion } | Select-Object -Last 1; $todo.Add('使われた VS インスタンスを特定できず、最新のものを採用しました。') }
 $vsVersion = if ($vsInst) { $vsInst.installationVersion } else { '' }
 $vsShort   = if ($vsInst -and $vsInst.PSObject.Properties['catalog']) { $vsInst.catalog.productDisplayVersion } else { $vsVersion }
 $vsMajor = $null; $vsMinor = $null
 if ($vsVersion -match '^(\d+)\.(\d+)') { $vsMajor = [int]$Matches[1]; $vsMinor = [int]$Matches[2] }
+# その VS の標準ツールセットと、ブートストラッパーの入手先
+$nativeToolset = @{ '15' = 'v141'; '16' = 'v142'; '17' = 'v143'; '18' = 'v145' }["$vsMajor"]
+$historyUrl = @{
+    '15' = 'https://learn.microsoft.com/en-us/visualstudio/releasenotes/vs2017-relnotes-history'
+    '16' = 'https://learn.microsoft.com/en-us/visualstudio/releases/2019/history'
+    '17' = 'https://learn.microsoft.com/en-us/visualstudio/releases/2022/release-history'
+    '18' = 'https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-history'
+}["$vsMajor"]
+if ($vsMajor -eq 15 -and $vsMinor -lt 9) { $todo.Add("VS 2017 $vsShort 用のブートストラッパーは入手できない見込みです (確認できたのは 15.9 の最新版だけ)。VS を 15.9 に更新してから棚卸しをやり直すことを検討してください。") }
 
 # --- Windows SDK (ログで一番多く参照された版) ---------------------------------
-$sdkHits = @{}
+# SDK 8.1 のビルドでも UCRT だけは Windows Kits\10 から来るので、ucrt は分けて数える
+$sdkHits = @{}; $ucrtVersions = @()
 foreach ($r in $pathsUsed) {
-    if ($r.Directory -match 'Windows Kits\\10\\(Include|Lib|bin)\\(10\.0\.\d+\.\d+)') {
-        $v = $Matches[2]; if (-not $sdkHits.ContainsKey($v)) { $sdkHits[$v] = 0 }; $sdkHits[$v] += [int]$r.Hits
+    if ($r.Directory -match 'Windows Kits\\10\\(?:Include|Lib)\\(10\.0\.\d+\.\d+)\\ucrt') { $ucrtVersions += $Matches[1] }
+    elseif ($r.Directory -match 'Windows Kits\\(?:10\\(?:Include|Lib|bin)\\(?<v>10\.0\.\d+\.\d+)|(?<v>8\.1)\\(?:Include|Lib)\\)') {
+        $v = $Matches['v']; if (-not $sdkHits.ContainsKey($v)) { $sdkHits[$v] = 0 }; $sdkHits[$v] += [int]$r.Hits
     }
 }
 $sdk = ($sdkHits.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1).Key
 if ($sdkHits.Count -gt 1) { $todo.Add("ログに複数の Windows SDK が出ています: $(($sdkHits.Keys | Sort-Object) -join ', ')。$sdk を採用しました。") }
 if (-not $sdk) {
-    $w = Get-Values 'WindowsTargetPlatformVersion' | Where-Object { $_ -match '^10\.0\.\d+\.\d+$' }
+    $w = Get-Values 'WindowsTargetPlatformVersion' | Where-Object { $_ -match '^(10\.0\.\d+\.\d+|8\.1)$' }
     $sdk = @($w)[0]
     $todo.Add("ビルドログから Windows SDK を特定できず、プロジェクト設定の値 ($sdk) を使いました。")
+}
+$ucrt = $null
+if ($sdk -eq '8.1') {
+    $ucrt = $ucrtVersions | Sort-Object { [version]$_ } | Select-Object -Last 1
+    if ($ucrt) { $todo.Add("Windows SDK 8.1 のビルドで、UCRT は $ucrt が使われています。VM にも同じ版の UCRT が入ることを確認してください。") }
 }
 $legacySdk = @($pathsUsed | Where-Object { $_.Directory -match 'Microsoft SDKs\\Windows\\(v7\.\dA?|v8\.\dA?)' } | ForEach-Object { $Matches[1] } | Sort-Object -Unique)
 
@@ -149,20 +170,27 @@ if ($needMfc) { $comp.Add('Microsoft.VisualStudio.Component.VC.ATLMFC') }
 $pinned = @(Get-PinnedIds 'x86\.x64')
 if ($needAtl) { $pinned += Get-PinnedIds 'ATL' }
 if ($needMfc) { $pinned += Get-PinnedIds 'MFC' }
+# VS 2017 の版指定 ID は形が違う (VC.Tools.14.15 など)
+if ($vsMajor -eq 15 -and $msvcMmRe) { $pinned += @($existingUsed | Where-Object { $_ -match "^Microsoft\.VisualStudio\.Component\.VC\.Tools\.$msvcMmRe$" }) }
 foreach ($id in $pinned) { $comp.Add($id) }
 if ($pinned.Count) { $notes.Add("MSVC $msvc の版指定コンポーネントが既存の .vsconfig にあったので追加しました: $($pinned -join ', ')") }
 foreach ($t in $toolsets) {
-    switch ($t) {
+    $base = $t -replace '_xp$', ''
+    if ($t -like '*_xp') { $comp.Add('Microsoft.VisualStudio.Component.WinXP'); $todo.Add("$t はサポート終了済みです。レイアウトに含められるか確認してください。") }
+    if ($base -eq $nativeToolset) { continue }   # VC.Tools.x86.x64 と ATL / ATLMFC に含まれる
+    switch ($base) {
         'v142'    { $comp.Add('Microsoft.VisualStudio.Component.VC.14.29.16.11.x86.x64'); if ($needMfc) { $comp.Add('Microsoft.VisualStudio.Component.VC.14.29.16.11.MFC') } }
         'v141'    { $comp.Add('Microsoft.VisualStudio.Component.VC.v141.x86.x64');        if ($needMfc) { $comp.Add('Microsoft.VisualStudio.Component.VC.v141.MFC') } }
-        'v141_xp' { $comp.Add('Microsoft.VisualStudio.Component.VC.v141.x86.x64'); $comp.Add('Microsoft.VisualStudio.Component.WinXP'); $todo.Add('v141_xp はサポート終了済みです。レイアウトに含められるか確認してください。') }
         'v140'    { $comp.Add('Microsoft.VisualStudio.Component.VC.140') }
-        { $_ -match '^v1[0-3]\d$' } { $todo.Add("ツールセット $t は VS 2022 の Build Tools では入手できません。旧 VS を別途イメージに入れる必要があります。") }
+        { $_ -match '^v1[0-3]\d$' } { $todo.Add("ツールセット $t は Build Tools では入手できません。旧 VS を別途イメージに入れる必要があります。") }
     }
 }
-if ($sdk -match '^10\.0\.(\d+)\.0$') {
+if ($sdk -eq '8.1') { $comp.Add('Microsoft.VisualStudio.Component.Windows81SDK') }
+elseif ($sdk -match '^10\.0\.(\d+)\.0$') {
     $b = [int]$Matches[1]
-    $comp.Add($(if ($b -ge 22000) { "Microsoft.VisualStudio.Component.Windows11SDK.$b" } else { "Microsoft.VisualStudio.Component.Windows10SDK.$b" }))
+    $id = if ($b -ge 22000) { "Microsoft.VisualStudio.Component.Windows11SDK.$b" } else { "Microsoft.VisualStudio.Component.Windows10SDK.$b" }
+    if ($vsMajor -eq 15 -and $b -in 15063, 16299) { $id += '.Desktop' }   # VS 2017 ではこの2つだけ Desktop / UWP に分かれている
+    $comp.Add($id)
 }
 if ($spectre) {
     $comp.Add('Microsoft.VisualStudio.Component.VC.Runtimes.x86.x64.Spectre'); if ($needMfc) { $comp.Add('Microsoft.VisualStudio.Component.VC.ATLMFC.Spectre') }
@@ -173,7 +201,7 @@ if ($spectre) {
 }
 if ($clr) { $comp.Add('Microsoft.VisualStudio.Component.VC.CLI.Support'); $todo.Add('C++/CLI が使われています。.NET Framework の Targeting Pack も追加が必要か確認してください。') }
 if ($charsets -contains 'MultiByte' -and $needMfc) {
-    $todo.Add('MBCS の MFC を使っています。VS 2022 の ATLMFC コンポーネントで MBCS 版ライブラリ (mfc140.dll 系) が入るか、ステップ4のビルドで確認してください。VM のシステムロケールも合わせること。')
+    $todo.Add('MBCS の MFC を使っています。ATLMFC コンポーネントで MBCS 版ライブラリ (mfc140.dll 系) が入るか、ステップ4のビルドで確認してください。VM のシステムロケールも合わせること。')
 }
 if ($legacySdk.Count) { $todo.Add("旧 SDK ($($legacySdk -join ', ')) が使われています。Build Tools のレイアウトには含まれないので、別途イメージに入れてください。") }
 $components = @($comp | Sort-Object -Unique)
@@ -256,8 +284,8 @@ if ($pinVcTools) {
 }
 $msbuildCheck = ''
 if ($vsMajor) {
-    $lo = "$vsMajor.$vsMinor"; $hi = "$vsMajor.$($vsMinor + 1)"
-    $msbuildCheck = "    <Warning Condition=`"`$([MSBuild]::VersionLessThan('`$(MSBuildVersion)', '$lo')) or `$([MSBuild]::VersionGreaterThanOrEquals('`$(MSBuildVersion)', '$hi'))`"`r`n" +
+    # [MSBuild]::VersionLessThan などは MSBuild 16.5 以降にしかないので、VS 2017 でも使える文字列の比較にする
+    $msbuildCheck = "    <Warning Condition=`"'`$(MSBuildVersion)' != '' and !`$(MSBuildVersion.StartsWith('$vsMajor.$vsMinor.'))`"`r`n" +
                     "             Text=`"[BuildEnvGuard] MSBuild `$(MSBuildVersion) は仕様の VS $vsShort と異なります`" />"
 }
 $targets = @"
@@ -293,8 +321,9 @@ $md = @(
 $md += $(if ($todo.Count) { $todo | ForEach-Object { "- $_" } } else { '- なし' })
 $md += @('', '## メモ', '')
 $md += $(if ($notes.Count) { $notes | ForEach-Object { "- $_" } } else { '- なし' })
-$md += @('', '## 次にやること', '',
-    "- Visual Studio のリリース履歴のページから、**$vsShort** 固定のブートストラッパー (vs_buildtools.exe) を入手する。",
+$getBoot = if ($vsMajor -eq 15) { '- VS 2017 は版ごとのブートストラッパーを確認できていないので、15.9 の最新版を使う: https://aka.ms/vs/15/release/vs_buildtools.exe' }
+           else { "- Visual Studio のリリース履歴のページから、**$vsShort** 固定のブートストラッパー (vs_buildtools.exe) を入手する: $historyUrl" }
+$md += @('', '## 次にやること', '', $getBoot,
     '- build.vsconfig を見直す (removed-components.txt に、既存環境から外したコンポーネントが並んでいます)。',
     '- Directory.Build.props / .targets をリポジトリのルートに置き (既存があれば統合)、今のマシンでビルドが通ることを確認する。')
 [IO.File]::WriteAllLines((Join-Path $OutDir 'spec.md'), [string[]]$md, $Utf8)

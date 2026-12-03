@@ -15,7 +15,10 @@
     .sln のパス。
 
 .PARAMETER Spec
-    Step2 の build-spec.json。省略時は最新の VS を使う (非推奨)。
+    Step2 の build-spec.json。省略時は -VsVersion の VS、それもなければ最新の VS を使う。
+
+.PARAMETER VsVersion
+    使う VS (2017 / 2019 / 2022 / 2026)。-Spec があるときは、仕様の版を優先する。
 
 .PARAMETER ArtifactsDir
     成果物・ログ・レポートの出力先。
@@ -34,6 +37,8 @@ param(
     [string[]] $Platform      = @('Win32'),
     [string]   $Target        = 'Rebuild',
     [string]   $Spec,
+    [ValidateSet('2017', '2019', '2022', '2026')]
+    [string]   $VsVersion,
     [Parameter(Mandatory)] [string] $ArtifactsDir,
     [string]   $BaselineDir,
     [switch]   $IsolateEnv,
@@ -57,11 +62,17 @@ if ($Spec) {
     $specObj = Get-Content $Spec -Raw -Encoding UTF8 | ConvertFrom-Json
     $range = $specObj.VsVersionRange
 }
-$q = @('-products', '*', '-requires', 'Microsoft.Component.MSBuild', '-find', 'MSBuild\**\Bin\MSBuild.exe')
-$q += $(if ($range) { @('-version', $range) } else { @('-latest') })
+if (-not $range -and $VsVersion) {
+    $range = @{ '2017' = '[15.0,16.0)'; '2019' = '[16.0,17.0)'; '2022' = '[17.0,18.0)'; '2026' = '[18.0,19.0)' }[$VsVersion]
+}
+$q = @('-latest', '-products', '*', '-requires', 'Microsoft.Component.MSBuild', '-find', 'MSBuild\**\Bin\MSBuild.exe')
+if ($range) { $q += '-version', $range }
 $msbuild = & $vswhere @q | Select-Object -First 1
-if (-not $msbuild) { throw "仕様の VS ($range) の MSBuild が見つかりません" }
+if (-not $msbuild) { throw "VS ($range) の MSBuild が見つかりません" }
 Write-Host "MSBuild: $msbuild"
+# dumpbin も同じ VS のものを使う (無ければ Get-ArtifactReport.ps1 が探す)
+$dumpbin = Get-ChildItem (Join-Path ($msbuild -replace '\\MSBuild\\.*$', '') 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe') -ErrorAction SilentlyContinue |
+    Sort-Object FullName | Select-Object -Last 1 | ForEach-Object { $_.FullName }
 
 # --- 2. 環境を絞る ----------------------------------------------------------------
 if ($IsolateEnv) {
@@ -189,7 +200,7 @@ foreach ($cfg in $Configuration) {
         if ($copied -eq 0) { throw "$tag の PE 成果物を持つプロジェクトがありません" }
 
         $report = Join-Path $out 'report.json'
-        & (Join-Path $PSScriptRoot 'Get-ArtifactReport.ps1') -Path $filesDir -OutFile $report
+        & (Join-Path $PSScriptRoot 'Get-ArtifactReport.ps1') -Path $filesDir -OutFile $report -DumpBin $dumpbin
 
         if ($BaselineDir) {
             $base = Join-Path $BaselineDir "$tag.json"

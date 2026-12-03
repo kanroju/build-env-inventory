@@ -30,6 +30,9 @@
 .PARAMETER Target
     MSBuild ターゲット。既定は Rebuild (全コマンドラインをログに出すため)。
 
+.PARAMETER VsVersion
+    ビルドに使う VS (2017 / 2019 / 2022 / 2026)。省略時は最新のもの。
+
 .PARAMETER OutputRoot
     出力先の親フォルダ。既定はスクリプトと同じ場所の .\inventory
 
@@ -58,6 +61,8 @@ param(
     [string[]] $Configuration = @('Release'),
     [string[]] $Platform      = @('Win32'),
     [string]   $Target        = 'Rebuild',
+    [ValidateSet('2017', '2019', '2022', '2026')]
+    [string]   $VsVersion,
     [string]   $OutputRoot,
     [string]   $RepoRoot,
     [switch]   $SkipBuild,
@@ -181,7 +186,12 @@ Invoke-Step 'System info' {
 
 Invoke-Step 'Visual Studio (vswhere)' {
     if (-not (Test-Path $VsWhere)) { throw "vswhere.exe が見つかりません: $VsWhere (VS2017 以降が無い可能性)" }
-    $json = & $VsWhere -all -prerelease -products * -format json -utf8
+    # コンソールのコードページが 932 だと、-utf8 の出力が文字化けして JSON が壊れる
+    $enc = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
+        $json = & $VsWhere -all -prerelease -products * -format json -utf8
+    } finally { [Console]::OutputEncoding = $enc }
     [System.IO.File]::WriteAllText((Join-Path $dirs.VS 'vswhere.json'), ($json -join "`n"), $Utf8)
     # PS5.1 の ConvertFrom-Json は配列を1オブジェクトとして流すため、一度変数に受ける
     $parsed = ConvertFrom-Json ($json -join "`n")
@@ -202,7 +212,8 @@ Invoke-Step 'Visual Studio (vswhere)' {
 Invoke-Step 'Visual Studio (.vsconfig export)' {
     if ($SkipVsConfigExport) { $script:StepSkipReason = '-SkipVsConfigExport 指定'; return }
     $installer = Join-Path $ProgramFilesX86 'Microsoft Visual Studio\Installer\setup.exe'
-    if (-not (Test-Path $installer)) { throw "VS Installer (setup.exe) が見つかりません" }
+    if (-not (Test-Path $installer)) { $installer = Join-Path $ProgramFilesX86 'Microsoft Visual Studio\Installer\vs_installer.exe' }   # 古いインストーラー
+    if (-not (Test-Path $installer)) { throw "VS Installer (setup.exe / vs_installer.exe) が見つかりません" }
     # 管理者なら --quiet (UIなし)、それ以外は --passive (進捗のみ表示・操作不要)
     $mode = if ($IsAdmin) { '--quiet' } else { '--passive' }
     foreach ($vs in $VsInstances) {
@@ -268,6 +279,10 @@ Invoke-Step 'Windows SDKs' {
     if ($kits) {
         foreach ($prop in $kits.PSObject.Properties | Where-Object { $_.Name -like 'KitsRoot*' }) {
             $root = $prop.Value
+            # 8.1 は Include の下に版のフォルダがない
+            if ($prop.Name -eq 'KitsRoot81' -and (Test-Path (Join-Path $root 'Include\um'))) {
+                $rows += [pscustomobject]@{ Kind = "Kits($($prop.Name))"; Part = 'Include'; Version = '8.1'; Path = (Join-Path $root 'Include') }
+            }
             foreach ($sub in 'Include', 'Lib', 'bin') {
                 $p = Join-Path $root $sub
                 if (Test-Path $p) {
@@ -484,8 +499,11 @@ Invoke-Step 'Build (msbuild /bl)' {
     # MSBuild を探す: vswhere → PATH
     $msbuild = $null
     if (Test-Path $VsWhere) {
-        $msbuild = & $VsWhere -latest -prerelease -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+        $q = @('-latest', '-prerelease', '-products', '*', '-requires', 'Microsoft.Component.MSBuild', '-find', 'MSBuild\**\Bin\MSBuild.exe')
+        if ($VsVersion) { $q += '-version', @{ '2017' = '[15.0,16.0)'; '2019' = '[16.0,17.0)'; '2022' = '[17.0,18.0)'; '2026' = '[18.0,19.0)' }[$VsVersion] }
+        $msbuild = & $VsWhere @q | Select-Object -First 1
     }
+    if (-not $msbuild -and $VsVersion) { throw "VS $VsVersion の MSBuild.exe が見つかりません" }
     if (-not $msbuild) { $c = Get-Command msbuild.exe -ErrorAction SilentlyContinue; if ($c) { $msbuild = $c.Source } }
     if (-not $msbuild) { throw 'MSBuild.exe が見つかりません' }
     Write-Text (Join-Path $dirs.Build 'msbuild-path.txt') @($msbuild, (& $msbuild -version -nologo | Out-String))

@@ -33,6 +33,10 @@
     targets\<名前>\ からの .sln / .slnx の相対パス。省略時は自動で探す (1つだけのとき)。
     一度決めた値は work\<名前>\target.json に保存され、次回から省略できる。
 
+.PARAMETER VsVersion
+    ビルドに使う VS (2017 / 2019 / 2022 / 2026)。省略時は入っている中で最新のもの。target.json に保存される。
+    前回と違う版を指定すると、All は棚卸しと基準からやり直す。
+
 .PARAMETER Configuration
     省略時はソリューションから読み取る。target.json に保存される。
 
@@ -41,6 +45,7 @@
 
 .EXAMPLE
     .\run.cmd MyApp              # All
+    .\run.cmd MyApp -VsVersion 2017
     .\run.cmd MyApp Status
     .\run.cmd MyApp Layout -Bootstrapper C:\VSLayout\vs_buildtools_18.12.1.exe
 #>
@@ -53,6 +58,8 @@ param(
     [string]   $Solution,
     [string[]] $Configuration,
     [string[]] $Platform,
+    [ValidateSet('2017', '2019', '2022', '2026')]
+    [string]   $VsVersion,
     [switch]   $Force,
     [switch]   $SkipVsConfigExport,
     # Layout
@@ -127,7 +134,8 @@ function Get-SolutionConfigs([string]$sln) {
     @{ Configuration = @($cfgs | Select-Object -Unique); Platform = @($plats | Select-Object -Unique) }
 }
 
-$cfg = [ordered]@{ Name = $Name; Solution = ''; Configuration = @(); Platform = @(); LayoutPath = ''; ParentVhdx = ''; PlacedSpec = @{} }
+$cfg = [ordered]@{ Name = $Name; Solution = ''; Configuration = @(); Platform = @(); LayoutPath = ''; ParentVhdx = ''; PlacedSpec = @{}
+                   VsVersion = ''; InventoryVs = ''; BaselineVs = '' }   # InventoryVs / BaselineVs: その結果を作ったときの VsVersion
 if (Test-Path $P.Config) {
     $saved = Get-Content $P.Config -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($k in @($cfg.Keys)) {
@@ -140,9 +148,13 @@ if (Test-Path $P.Config) {
 }
 function Save-Config { [IO.File]::WriteAllText($P.Config, ($cfg | ConvertTo-Json -Depth 4), $Utf8Bom) }
 
+if ($VsVersion) { $cfg.VsVersion = $VsVersion }
+$oldVs = $cfg.VsVersion -in '2017', '2019'   # .slnx を開けない VS
+$slnTypes = if ($oldVs) { @('*.sln') } else { @('*.sln', '*.slnx') }
+
 if ($Solution) { $cfg.Solution = $Solution }
 if (-not $cfg.Solution) {
-    $found = @(Get-ChildItem $TargetDir -File -Include *.sln, *.slnx -Recurse -Depth 3 -ErrorAction SilentlyContinue)
+    $found = @(Get-ChildItem $TargetDir -File -Include $slnTypes -Recurse -Depth 3 -ErrorAction SilentlyContinue)
     $top = @($found | Where-Object { $_.DirectoryName -eq (Get-Item $TargetDir).FullName })
     if ($top.Count -eq 1) { $found = $top }
     if ($found.Count -ne 1) {
@@ -152,6 +164,9 @@ if (-not $cfg.Solution) {
 }
 $SolutionPath = Join-Path $TargetDir $cfg.Solution
 if (-not (Test-Path $SolutionPath -PathType Leaf)) { throw "ソリューションがありません: $SolutionPath" }
+if ($oldVs -and [IO.Path]::GetExtension($SolutionPath) -ieq '.slnx') {
+    throw "VS $($cfg.VsVersion) は .slnx を開けません。-Solution で .sln を指定してください: $SolutionPath"
+}
 $SolutionDir = Split-Path $SolutionPath -Parent
 
 $detected = Get-SolutionConfigs $SolutionPath
@@ -167,6 +182,7 @@ $Tags = @(foreach ($cf in $cfg.Configuration) { foreach ($pl in $cfg.Platform) {
 
 Write-Host "対象: targets\$Name\$($cfg.Solution)"
 Write-Host "構成: $($cfg.Configuration -join ',') / プラットフォーム: $($cfg.Platform -join ',')"
+Write-Host "VS: $(if ($cfg.VsVersion) { $cfg.VsVersion } else { '最新 (-VsVersion で指定できる)' })"
 Write-Host "出力: work\$Name\"
 
 # --- 子プロセスでスクリプトを実行する ------------------------------------------------
@@ -230,11 +246,20 @@ function Install-Spec {
 # --- 各フェーズ ---------------------------------------------------------------------
 function Invoke-Inventory {
     Write-Phase 'ステップ0: 棚卸し'
+    if ($cfg.VsVersion) {   # 入っていない VS を指定したまま、棚卸しだけ終わってしまうのを防ぐ
+        $range = @{ '2017' = '[15.0,16.0)'; '2019' = '[16.0,17.0)'; '2022' = '[17.0,18.0)'; '2026' = '[18.0,19.0)' }[$cfg.VsVersion]
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        if (-not (Test-Path $vswhere) -or -not (& $vswhere -products * -requires Microsoft.Component.MSBuild -version $range -property installationPath)) {
+            throw "VS $($cfg.VsVersion) (または Build Tools) がこの PC に入っていません"
+        }
+    }
     Remove-PlacedSpec
     $null = Invoke-Script 'Collect-BuildEnv.ps1' @{
         Solution = $SolutionPath; Configuration = $cfg.Configuration; Platform = $cfg.Platform
         OutputRoot = $P.Inventory; RepoRoot = $TargetDir; SkipVsConfigExport = [bool]$SkipVsConfigExport
+        VsVersion = $cfg.VsVersion
     }
+    $cfg.InventoryVs = $cfg.VsVersion; Save-Config
 }
 
 function Invoke-Baseline {
@@ -243,10 +268,12 @@ function Invoke-Baseline {
     if (Test-Path $P.BaselineBld) { Remove-Item $P.BaselineBld -Recurse -Force }
     $code = Invoke-Script 'Invoke-Build.ps1' @{
         Solution = $SolutionPath; Configuration = $cfg.Configuration; Platform = $cfg.Platform; ArtifactsDir = $P.BaselineBld
+        VsVersion = $cfg.VsVersion
     }
     if ($code -ne 0) { throw "基準ビルドに失敗しました (exit=$code)。$($P.BaselineBld)\<構成>\build.binlog を確認してください。" }
     New-Item -ItemType Directory -Force -Path $P.Baseline | Out-Null
     foreach ($t in $Tags) { Copy-Item (Join-Path $P.BaselineBld "$t\report.json") (Join-Path $P.Baseline "$t.json") -Force }
+    $cfg.BaselineVs = $cfg.VsVersion; Save-Config
     Write-Host "基準: $($P.Baseline)"
 }
 
@@ -328,6 +355,10 @@ function Invoke-Layout {
     if ($BootstrapperSha256 -and $hash -ne $BootstrapperSha256.ToUpperInvariant()) { throw "SHA256 が一致しません (期待値 $BootstrapperSha256)" }
     if (-not $BootstrapperSha256) { Write-Warning 'SHA256 は照合していません。ダウンロード URL 中の 64 桁と比べるには -BootstrapperSha256 を付けてください。' }
 
+    # 記録済みの場所に別の版の VS のレイアウトがあれば、混ぜずに新しい場所に作る
+    $oldSpec = if ($cfg.LayoutPath) { Join-Path $cfg.LayoutPath 'build-spec.json' }
+    if (-not $LayoutPath -and $oldSpec -and (Test-Path $oldSpec) -and
+        (Get-Content $oldSpec -Raw -Encoding UTF8 | ConvertFrom-Json).VisualStudioVersion -ne $spec.VisualStudioVersion) { $cfg.LayoutPath = '' }
     if (-not $cfg.LayoutPath) { $cfg.LayoutPath = "C:\VSLayout\BuildTools_$($spec.VisualStudioDisplay)"; Save-Config }
     $iso = "$($cfg.LayoutPath).iso"
     $params = @{ Bootstrapper = $f.FullName; SpecDir = $P.Spec; LayoutPath = $cfg.LayoutPath }
@@ -344,7 +375,13 @@ function Invoke-Layout {
 
 # Packer の変数ファイルを、仕様から分かる値で作る (Windows の ISO の情報は人が埋める)
 function Write-PkrVars($spec, [string]$iso) {
-    if (Test-Path $P.PkrVars) { Write-Host "Packer の変数ファイルは既にあるので触りません: $($P.PkrVars)"; return }
+    if (Test-Path $P.PkrVars) {
+        Write-Host "Packer の変数ファイルは既にあるので触りません: $($P.PkrVars)"
+        if ($iso -and -not (Get-Content $P.PkrVars -Raw -Encoding UTF8).Contains(($iso -replace '\\', '/'))) {
+            Write-Warning "layout_iso が今回の ISO ($iso) と違います。layout_iso と vm_name を直してください。"
+        }
+        return
+    }
     $inputLocale = switch ($spec.Os.UiLocale) { 'ja-JP' { '0411:00000411' } 'en-US' { '0409:00000409' } default { 'REPLACE_ME' } }
     $lines = @(
         '# run.ps1 が生成。REPLACE_ME を埋めてから VmImage フェーズを実行する。',
@@ -447,11 +484,14 @@ function Invoke-Status {
         } else { Add-Check '0 棚卸し' '上位フォルダの Directory.Build.*' 'OK' 'なし' }
     }
 
+    if ($zip -and $cfg.InventoryVs -ne $cfg.VsVersion) { Add-Check '0 棚卸し' 'VS の指定との対応' 'WARN' '別の VS の指定で取った棚卸し。run.cmd <名前> でやり直す' }
+
     # 基準
     $missing = @($Tags | Where-Object { -not (Test-Path (Join-Path $P.Baseline "$_.json")) })
     if ($missing.Count -eq $Tags.Count) { Add-Check '基準' '基準レポート' 'NOTYET' 'run.cmd <名前> Baseline' }
     elseif ($missing) { Add-Check '基準' '基準レポート' 'FAIL' ("ない構成: " + ($missing -join ', ')) }
     else { Add-Check '基準' '基準レポート' 'OK' "$($Tags.Count) 構成" }
+    if ($missing.Count -lt $Tags.Count -and $cfg.BaselineVs -ne $cfg.VsVersion) { Add-Check '基準' 'VS の指定との対応' 'WARN' '別の VS の指定で作った基準。run.cmd <名前> でやり直す' }
 
     # ステップ1
     $csv = Join-Path $P.Triage 'triage.csv'
@@ -567,8 +607,8 @@ $phaseError = $null
 try {
     switch ($Phase) {
         'All' {
-            if ($Force -or -not (Get-LatestInventory)) { Invoke-Inventory } else { Write-Host '棚卸し: 済み (やり直すときは Inventory を指定)' }
-            if ($Force -or @($Tags | Where-Object { -not (Test-Path (Join-Path $P.Baseline "$_.json")) }).Count) { Invoke-Baseline } else { Write-Host '基準: 済み (やり直すときは Baseline を指定)' }
+            if ($Force -or $cfg.InventoryVs -ne $cfg.VsVersion -or -not (Get-LatestInventory)) { Invoke-Inventory } else { Write-Host '棚卸し: 済み (やり直すときは Inventory を指定)' }
+            if ($Force -or $cfg.BaselineVs -ne $cfg.VsVersion -or @($Tags | Where-Object { -not (Test-Path (Join-Path $P.Baseline "$_.json")) }).Count) { Invoke-Baseline } else { Write-Host '基準: 済み (やり直すときは Baseline を指定)' }
             Invoke-Triage
             $specJson = Join-Path $P.Spec 'build-spec.json'
             $latest = Get-LatestInventory

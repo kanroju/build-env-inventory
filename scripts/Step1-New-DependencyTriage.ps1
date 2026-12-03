@@ -114,8 +114,14 @@ foreach ($r in Read-Csv '2-build\environment\env-build-related.csv') {
 }
 
 # --- 6. 古い / 標準外のツールセットと SDK --------------------------------------
+# ビルドに使った VS の標準ツールセットは、VS と一緒に入るので対象外
+$native = ''
+$p = Join-Path $inv '2-build\build-logs\msbuild-path.txt'
+if ((Test-Path $p) -and (Get-Content $p -Raw -Encoding UTF8) -match '(?m)^\s*(\d+)\.\d+\.\d+') {
+    $native = @{ '15' = 'v141'; '16' = 'v142' }[$Matches[1]]
+}
 foreach ($v in $settings | Where-Object Setting -eq 'PlatformToolset' | Select-Object -ExpandProperty Value -Unique) {
-    if ($v -match '_xp$|^v1[0-3]\d$|^v14[0-2]$') {
+    if ($v -ne $native -and $v -match '_xp$|^v1[0-3]\d$|^v14[0-2]$') {
         Add-Row 'LegacyToolset' $v 'project-settings.csv' '' 'Image' 'Build Tools に個別コンポーネントとして追加が必要 (ステップ2の .vsconfig に反映)'
     }
 }

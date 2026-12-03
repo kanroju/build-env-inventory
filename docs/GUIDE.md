@@ -38,7 +38,7 @@ Copy-Item .\baseline-build\Release-x64\report.json   .\baseline\Release-x64.json
 
 ### Collect-BuildEnv.ps1 の詳細
 
-主なパラメーター: `-Solution` / `-Configuration` / `-Platform`（どちらも複数指定可）/ `-Target`（既定 `Rebuild`）/ `-OutputRoot` / `-RepoRoot`（既定は .sln のフォルダ）/ `-SkipBuild` / `-SkipVsConfigExport` / `-NoZip` / `-ExtraMSBuildArgs`
+主なパラメーター: `-Solution` / `-Configuration` / `-Platform`（どちらも複数指定可）/ `-Target`（既定 `Rebuild`）/ `-VsVersion`（既定は最新の VS）/ `-OutputRoot` / `-RepoRoot`（既定は .sln のフォルダ）/ `-SkipBuild` / `-SkipVsConfigExport` / `-NoZip` / `-ExtraMSBuildArgs`
 
 設計方針:
 
@@ -124,13 +124,13 @@ Copy-Item .\baseline-build\Release-x64\report.json   .\baseline\Release-x64.json
 
 **要確認（推測を含む部分）**
 - コンポーネント ID の対応づけ。例えば MSVC 14.38 は VS 17.8 の `VC.14.38.17.8.*` に対応すると仮定しています。生成された ID が実在するかは、ステップ3のレイアウト作成でエラーにならないことで確認できます。
-- VS 2022 の ATLMFC コンポーネントに、MBCS 版の MFC ライブラリが含まれるかどうか。ステップ4のビルドが通るかで確認してください。
+- ATLMFC コンポーネントに、MBCS 版の MFC ライブラリが含まれるかどうか。ステップ4のビルドが通るかで確認してください。
 
 ---
 
 ## 3. オフラインレイアウト
 
-1. Microsoft の「Visual Studio 2022 リリース履歴」のページから、`spec.md` に書かれた VS バージョン用の `vs_buildtools.exe` をダウンロードします。必ずそのバージョン専用のブートストラッパーを使ってください。最新版用のものを使うと、最新版が入ってしまいます。
+1. Microsoft の Visual Studio のリリース履歴のページ（URL は `spec.md` に出ます）から、`spec.md` に書かれた VS バージョン用の `vs_buildtools.exe` をダウンロードします（VS 2017 は 15.9 の最新版を使います）。必ずそのバージョン専用のブートストラッパーを使ってください。最新版用のものを使うと、最新版が入ってしまいます。
 2. ネットワークにつながった PC で、次を実行します。
 
 ```powershell
