@@ -52,9 +52,11 @@ if (-not (Test-Path $vsconfig)) { throw "build.vsconfig がありません: $vsc
 $bi = (Get-Item $Bootstrapper).VersionInfo
 Write-Host "ブートストラッパー: $Bootstrapper"
 Write-Host "  FileVersion=$($bi.FileVersion) ProductVersion=$($bi.ProductVersion)"
+$vsMajor = 0
 if (Test-Path $specFile) {
     $spec = Get-Content $specFile -Raw -Encoding UTF8 | ConvertFrom-Json
     Write-Host "  仕様の VS: $($spec.VisualStudioDisplay) ($($spec.VisualStudioVersion))"
+    if ($spec.VisualStudioVersion -match '^(\d+)\.') { $vsMajor = [int]$Matches[1] }
     # ブートストラッパー自体のファイルバージョンは VS のバージョンと一致しないことがあるため、警告のみ
     Write-Warning 'ブートストラッパーがリリース履歴ページの「該当バージョン」のリンクから取得したものか、目視で確認してください。最新版用を使うと最新版が入ります。'
 }
@@ -62,7 +64,9 @@ if (Test-Path $specFile) {
 # --- 2. レイアウト作成 ---------------------------------------------------------
 New-Item -ItemType Directory -Force -Path $LayoutPath | Out-Null
 # --passive: 進行状況は表示するが操作は求めない (付けないと完了画面を手で閉じるまで戻らない)
-$argList = @('--layout', "`"$LayoutPath`"", '--config', "`"$vsconfig`"", '--lang') + $Lang + @('--passive', '--wait')
+# VS 2017 の資料には --layout と --config の併用がない (2019 は未確認) ので、コンポーネントを --add で渡す
+$what = if ($vsMajor -in 15, 16) { (Get-Content $vsconfig -Raw | ConvertFrom-Json).components | ForEach-Object { '--add', $_ } } else { '--config', "`"$vsconfig`"" }
+$argList = @('--layout', "`"$LayoutPath`"") + $what + @('--lang') + $Lang + @('--passive', '--wait')
 Write-Host "レイアウト作成中 (数GB、時間がかかります): $Bootstrapper $($argList -join ' ')"
 $p = Start-Process $Bootstrapper -ArgumentList $argList -Wait -PassThru
 if ($p.ExitCode -notin 0, 3010) { throw "レイアウト作成に失敗しました (exit=$($p.ExitCode))。%TEMP% の dd_*.log を確認してください。" }

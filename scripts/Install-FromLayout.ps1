@@ -92,14 +92,18 @@ if ((Test-Path $specFile) -and (Test-Path $vswhere)) {
     $spec = Get-Content $specFile -Raw -Encoding UTF8 | ConvertFrom-Json
     $installedVersion = & $vswhere -path $InstallPath -property installationVersion | Select-Object -First 1
     $ok = $true
-    if ($spec.VisualStudioVersion -and $installedVersion -ne $spec.VisualStudioVersion) {
+    # VS 2017 は 15.9 の最新版のブートストラッパーしか使えないので、15.9 まで一致すればよい (MSVC と SDK は下で完全一致を見る)
+    $sameVs = $installedVersion -eq $spec.VisualStudioVersion -or
+              ($spec.VisualStudioVersion -like '15.9.*' -and $installedVersion -like '15.9.*')
+    if ($spec.VisualStudioVersion -and -not $sameVs) {
         Write-Warning "VS のバージョンが仕様と違います: 入った=$installedVersion 仕様=$($spec.VisualStudioVersion)"; $ok = $false
     }
     if ($spec.MsvcToolsVersion -and $spec.MsvcToolsVersion -notlike 'legacy*' -and
         -not (Test-Path (Join-Path $InstallPath "VC\Tools\MSVC\$($spec.MsvcToolsVersion)"))) {
         Write-Warning "MSVC $($spec.MsvcToolsVersion) が入っていません"; $ok = $false
     }
-    if ($spec.WindowsSdkVersion -and -not (Test-Path (Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Include\$($spec.WindowsSdkVersion)"))) {
+    $sdkInclude = if ($spec.WindowsSdkVersion -eq '8.1') { 'Windows Kits\8.1\Include\um' } else { "Windows Kits\10\Include\$($spec.WindowsSdkVersion)" }
+    if ($spec.WindowsSdkVersion -and -not (Test-Path (Join-Path ${env:ProgramFiles(x86)} $sdkInclude))) {
         Write-Warning "Windows SDK $($spec.WindowsSdkVersion) が入っていません"; $ok = $false
     }
     if ($ok) { Write-Host '仕様どおりにインストールされました。' } else { throw '仕様と一致しません (上の警告を参照)' }
