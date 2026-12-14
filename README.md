@@ -22,7 +22,7 @@ git clone <対象リポジトリの URL> targets\MyApp     # 対象のソース�
 - 同じく毎回、取得した情報を `work\<名前>\build-env-report.md`（と `.json`）にまとめます。実際に使われたコンパイラ・リンカ・リソースコンパイラの実体と版、構成ごとのオプション、成果物の PE ヘッダー、再現先のイメージ（OS・ロケール、Build Tools の版とコンポーネント、レイアウト、Packer の変数、VHDX）が1つにまとまっています。
 - 続き（オフラインレイアウト、VM イメージ、VM ビルド）も `run.cmd <名前> <フェーズ>` で実行します。
 
-手順の全体と人が判断するものは [docs/RUNBOOK.md](docs/RUNBOOK.md)、各ステップの考え方と個々のスクリプトの詳細は [docs/GUIDE.md](docs/GUIDE.md) にあります。
+手順の全体と人が判断するものは [docs/RUNBOOK.md](docs/RUNBOOK.md)、各ステップの考え方と個々のスクリプトの詳細は [docs/GUIDE.md](docs/GUIDE.md)、満たすべき振る舞いの一覧（EARS 形式）は [docs/SPEC.md](docs/SPEC.md) にあります。
 
 ## フェーズ
 
