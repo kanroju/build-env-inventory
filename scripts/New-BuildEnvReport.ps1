@@ -269,6 +269,7 @@ if ($LayoutPath) {
         Bootstrapper = Get-Prop $m 'Bootstrapper'; BootstrapperVersion = Get-Prop $m 'BootstrapperVersion'
         BootstrapperSha256 = Get-Prop $m 'BootstrapperSha256'; Languages = @(Get-Prop $m 'Languages')
         FileCount = Get-Prop $m 'FileCount'; TotalSizeGB = Get-Prop $m 'TotalSizeGB'
+        VerifyExitCode = Get-Prop $m 'VerifyExitCode'
         Iso = $iso; IsoExists = (Test-Path -LiteralPath $iso)
     }
 }
@@ -524,6 +525,7 @@ if ($image.Layout) {
     W "| SHA256 | $(Show $L.BootstrapperSha256) |"
     W "| 言語 | $(Show (@($L.Languages) -join ', ')) |"
     W "| ファイル数 / サイズ | $(Show $L.FileCount) / $(Show $L.TotalSizeGB) GB |"
+    W "| --verify | $(if ($null -eq $L.VerifyExitCode) { '— (記録なし)' } elseif ($L.VerifyExitCode -eq 0) { 'OK (exit=0)' } else { "**失敗 (exit=$($L.VerifyExitCode))**" }) |"
     W "| ISO | $($L.Iso) $(if ($L.IsoExists) { '(あり)' } else { '(なし)' }) |"
 } else { W '- 未作成 (Layout フェーズ未実行)' }
 W ''

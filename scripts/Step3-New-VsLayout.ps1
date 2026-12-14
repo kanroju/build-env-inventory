@@ -72,11 +72,14 @@ $p = Start-Process $Bootstrapper -ArgumentList $argList -Wait -PassThru
 if ($p.ExitCode -notin 0, 3010) { throw "レイアウト作成に失敗しました (exit=$($p.ExitCode))。%TEMP% の dd_*.log を確認してください。" }
 
 # --- 3. 検証 -------------------------------------------------------------------
+# 結果は layout-manifest.json の VerifyExitCode に残す (省略時は null)。run.ps1 の判定が 0 以外を FAIL にする
+$verifyExit = $null
 if (-not $SkipVerify) {
     $exe = Get-ChildItem $LayoutPath -Filter 'vs_*.exe' | Select-Object -First 1
     Write-Host "レイアウトを検証中: $($exe.FullName) --layout $LayoutPath --verify"
     $p = Start-Process $exe.FullName -ArgumentList @('--layout', "`"$LayoutPath`"", '--verify', '--passive', '--wait') -Wait -PassThru
-    if ($p.ExitCode -ne 0) { Write-Warning "検証で問題が見つかりました (exit=$($p.ExitCode))。--fix での修復を検討してください。" }
+    $verifyExit = $p.ExitCode
+    if ($verifyExit -ne 0) { Write-Warning "検証で問題が見つかりました (exit=$verifyExit)。--fix での修復を検討してください。" }
 }
 
 # --- 4. 同梱 -------------------------------------------------------------------
@@ -93,7 +96,8 @@ $manifest = [ordered]@{
     BootstrapperSha256  = (Get-FileHash $Bootstrapper -Algorithm SHA256).Hash
     BootstrapperVersion = $bi.FileVersion
     Languages           = $Lang
-    Components          = (Get-Content $vsconfig -Raw | ConvertFrom-Json).components
+    VerifyExitCode      = $verifyExit
+    Components         = (Get-Content $vsconfig -Raw | ConvertFrom-Json).components
     FileCount           = $files.Count
     TotalSizeGB         = [math]::Round(($files | Measure-Object Length -Sum).Sum / 1GB, 2)
 }

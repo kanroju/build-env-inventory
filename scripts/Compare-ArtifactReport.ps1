@@ -9,7 +9,7 @@
       Match     … ハッシュは違うが、重要な項目はすべて一致 (タイムスタンプ等の違いのみ。通常はこれで合格)
       Diff      … 重要な項目に違いがある。理由を説明できるか確認する
       Missing / Extra … 片方にしかない
-    重要な項目: Machine, LinkerVersion, OSVersion, SubsystemVersion, Subsystem, DllCharacteristics,
+    重要な項目: Machine, LinkerVersion, OSVersion, SubsystemVersion, Subsystem, FileType, DllCharacteristics,
                 FileVersion, ProductVersion, Dependents, Imports
     サイズは参考として差分率を出すだけ。
 

@@ -26,7 +26,7 @@ STATUS.md の判定:
 | `OK` | 自動で確認済み。見なくてよい |
 | `FAIL` | 失敗。内容欄のファイルを見て直し、そのフェーズを再実行する |
 | `TODO` | 人の判断が必要 |
-| `WARN` | 古い結果が残っている（棚卸しをやり直したのに仕様が古い、など） |
+| `WARN` | 結果が今の状態と合っていない（棚卸しをやり直したのに仕様が古い、`-VsVersion` を変えたのに前の版で作った棚卸し・基準が残っている、など） |
 | `NOTYET` | まだ実行していないフェーズ。「次のフェーズ」にコマンドが出る |
 | `INFO` | 参考情報（固定する版、使われた cl.exe の版など） |
 
@@ -92,8 +92,8 @@ work\<名前>\
 
 | フェーズ | 中身 | 飛ばす条件 |
 |---|---|---|
-| Inventory | ステップ0 棚卸し（`Collect-BuildEnv.ps1`。**Rebuild** するので今ある成果物は上書き） | 棚卸しの zip がある |
-| Baseline | 仕様ファイルを外した状態でビルドし、基準レポートを作る | 全構成の基準がある |
+| Inventory | ステップ0 棚卸し（`Collect-BuildEnv.ps1`。**Rebuild** するので今ある成果物は上書き） | 棚卸しの zip があり、今と同じ `-VsVersion` で作ったもの |
+| Baseline | 仕様ファイルを外した状態でビルドし、基準レポートを作る | 全構成の基準があり、今と同じ `-VsVersion` で作ったもの |
 | Triage | ステップ1 仕分け表。前回の Decision / Owner / Notes は引き継ぐ | 飛ばさない |
 | Spec | ステップ2 バージョン固定の仕様 | 最新の棚卸しから作ってある |
 | HostVerify | ステップ4 仕様ファイルを置き、環境変数と PATH を絞ってビルドし、基準と比べる | 飛ばさない |
@@ -153,7 +153,7 @@ STATUS.md の「対応が必要なもの」に出たものを片づけます。�
 .\run.cmd <名前> Layout -Bootstrapper C:\VSLayout\vs_buildtools_<版>.exe -BootstrapperSha256 <ダウンロード URL の途中にある 64 桁>
 ```
 
-- 自動で行うこと: 署名が Microsoft Corporation の Valid であることの確認、SHA256 の照合（`-BootstrapperSha256` を付けたとき）、版と仕様の照合、レイアウトの作成と `--verify`、ISO の作成（Windows ADK の `oscdimg.exe` があるとき）、`work\<名前>\vm.pkrvars.hcl` の作成。
+- 自動で行うこと: 署名が Microsoft Corporation の Valid であることの確認、SHA256 の照合（`-BootstrapperSha256` を付けたとき）、ブートストラッパーの版と仕様の VS の版の表示、レイアウトの作成と `--verify`（失敗すると STATUS.md で `FAIL`）、ISO の作成（Windows ADK の `oscdimg.exe` があるとき）、`work\<名前>\vm.pkrvars.hcl` の作成。
 - 作成先の既定は `C:\VSLayout\BuildTools_<版>\` と同名の `.iso` です。変えるときは `-LayoutPath` を付けます（`target.json` に記録されます）。
 - `oscdimg.exe` がなかった場合は、Windows ADK の Deployment Tools を入れて同じコマンドをもう一度実行すれば ISO も作られます。
 - MFCApplication1 では、6コンポーネント＋言語パック ja-JP / en-US で 651 ファイル、1.99 GB でした。

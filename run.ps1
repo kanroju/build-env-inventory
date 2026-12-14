@@ -544,6 +544,11 @@ function Invoke-Status {
     elseif (Test-Path (Join-Path $cfg.LayoutPath 'layout-manifest.json')) {
         $m = Get-Content (Join-Path $cfg.LayoutPath 'layout-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         Add-Check '3 レイアウト' 'レイアウト' 'OK' "$($cfg.LayoutPath) ($($m.FileCount) files, $($m.TotalSizeGB) GB)"
+        # VerifyExitCode が無い (古い manifest) か null (-SkipVerify) のときは、検証していないものとして INFO にする
+        $ve = if ($m.PSObject.Properties['VerifyExitCode']) { $m.VerifyExitCode } else { $null }
+        if ($null -eq $ve) { Add-Check '3 レイアウト' '--verify' 'INFO' '検証の結果が記録されていない (-SkipVerify か、記録する前のレイアウト)' }
+        elseif ($ve -ne 0) { Add-Check '3 レイアウト' '--verify' 'FAIL' "exit=$ve。--fix で修復するか、run.cmd <名前> Layout で作り直す" }
+        else { Add-Check '3 レイアウト' '--verify' 'OK' 'exit=0' }
         Add-Check '3 レイアウト' 'ISO' $(if (Test-Path "$($cfg.LayoutPath).iso") { 'OK' } else { 'TODO' }) "$($cfg.LayoutPath).iso"
     } else { Add-Check '3 レイアウト' 'レイアウト' 'FAIL' "layout-manifest.json がない: $($cfg.LayoutPath)" }
 
