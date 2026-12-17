@@ -38,7 +38,7 @@ Copy-Item .\baseline-build\Release-x64\report.json   .\baseline\Release-x64.json
 
 ### Collect-BuildEnv.ps1 の詳細
 
-主なパラメーター: `-Solution` / `-Configuration` / `-Platform`（どちらも複数指定可）/ `-Target`（既定 `Rebuild`）/ `-VsVersion`（既定は最新の VS）/ `-OutputRoot` / `-RepoRoot`（既定は .sln のフォルダ）/ `-SkipBuild` / `-SkipVsConfigExport` / `-NoZip` / `-ExtraMSBuildArgs`
+主なパラメーター: `-Solution` / `-Configuration` / `-Platform`（どちらも複数指定可）/ `-Target`（既定 `Rebuild`）/ `-VsVersion`（既定は最新の VS。指定できる版は `scripts\VsVersions.psd1` の表のもの）/ `-OutputRoot` / `-RepoRoot`（既定は .sln のフォルダ）/ `-SkipBuild` / `-SkipVsConfigExport` / `-NoZip` / `-ExtraMSBuildArgs`
 
 設計方針:
 
@@ -138,7 +138,7 @@ Copy-Item .\baseline-build\Release-x64\report.json   .\baseline\Release-x64.json
     -LayoutPath D:\VSLayout\BuildTools_17.8.3 -IsoPath D:\VSLayout\BuildTools_17.8.3.iso
 ```
 
-- 中身は「レイアウト作成 → `--verify` で検証 → `build.vsconfig`、`build-spec.json`、`Install-FromLayout.ps1` の同梱 → `layout-manifest.json` の作成 → ISO の作成」の順です。
+- 中身は「レイアウト作成 → `--verify` で検証 → `build.vsconfig` の ID をレイアウトの `Catalog.json` と照合（カタログに無い ID は、ブートストラッパーが黙って飛ばすため） → `build.vsconfig`、`build-spec.json`、`Install-FromLayout.ps1` の同梱 → `layout-manifest.json` の作成 → ISO の作成」の順です。
 - ISO の作成には、Windows ADK の `oscdimg.exe` が必要です。ステップ5で Packer に渡すために使います。
 - 出来上がったレイアウトと ISO は、社内の共有フォルダか成果物の保管庫に保存します。古い版のレイアウトも消さずに残しておきます。
 

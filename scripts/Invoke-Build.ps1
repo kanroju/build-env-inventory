@@ -18,7 +18,7 @@
     Step2 の build-spec.json。省略時は -VsVersion の VS、それもなければ最新の VS を使う。
 
 .PARAMETER VsVersion
-    使う VS (2017 / 2019 / 2022 / 2026)。-Spec があるときは、仕様の版を優先する。
+    使う VS (VsVersions.psd1 に載っている版)。-Spec があるときは、仕様の版を優先する。
 
 .PARAMETER ArtifactsDir
     成果物・ログ・レポートの出力先。
@@ -37,7 +37,7 @@ param(
     [string[]] $Platform      = @('Win32'),
     [string]   $Target        = 'Rebuild',
     [string]   $Spec,
-    [ValidateSet('2017', '2019', '2022', '2026')]
+    [ValidatePattern('^\d{4}$')]   # 対応する版は VsVersions.psd1
     [string]   $VsVersion,
     [Parameter(Mandatory)] [string] $ArtifactsDir,
     [string]   $BaselineDir,
@@ -49,6 +49,8 @@ $Configuration = @($Configuration -split ',' | ForEach-Object { $_.Trim() } | Wh
 $Platform = @($Platform -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'VsVersions.ps1')
+Assert-VsVersion $VsVersion
 
 $Solution = (Resolve-Path $Solution).Path
 New-Item -ItemType Directory -Force -Path $ArtifactsDir | Out-Null
@@ -63,7 +65,7 @@ if ($Spec) {
     $range = $specObj.VsVersionRange
 }
 if (-not $range -and $VsVersion) {
-    $range = @{ '2017' = '[15.0,16.0)'; '2019' = '[16.0,17.0)'; '2022' = '[17.0,18.0)'; '2026' = '[18.0,19.0)' }[$VsVersion]
+    $range = Get-VsRange $VsVersion
 }
 $q = @('-latest', '-products', '*', '-requires', 'Microsoft.Component.MSBuild', '-find', 'MSBuild\**\Bin\MSBuild.exe')
 if ($range) { $q += '-version', $range }

@@ -31,7 +31,7 @@
     MSBuild ターゲット。既定は Rebuild (全コマンドラインをログに出すため)。
 
 .PARAMETER VsVersion
-    ビルドに使う VS (2017 / 2019 / 2022 / 2026)。省略時は最新のもの。
+    ビルドに使う VS (VsVersions.psd1 に載っている版)。省略時は最新のもの。
 
 .PARAMETER OutputRoot
     出力先の親フォルダ。既定はスクリプトと同じ場所の .\inventory
@@ -61,7 +61,7 @@ param(
     [string[]] $Configuration = @('Release'),
     [string[]] $Platform      = @('Win32'),
     [string]   $Target        = 'Rebuild',
-    [ValidateSet('2017', '2019', '2022', '2026')]
+    [ValidatePattern('^\d{4}$')]   # 対応する版は VsVersions.psd1
     [string]   $VsVersion,
     [string]   $OutputRoot,
     [string]   $RepoRoot,
@@ -76,6 +76,8 @@ $Platform = @($Platform -split ',' | ForEach-Object { $_.Trim() } | Where-Object
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'VsVersions.ps1')
+Assert-VsVersion $VsVersion
 $ProgressPreference    = 'SilentlyContinue'
 
 # ---------------------------------------------------------------------------
@@ -500,7 +502,7 @@ Invoke-Step 'Build (msbuild /bl)' {
     $msbuild = $null
     if (Test-Path $VsWhere) {
         $q = @('-latest', '-prerelease', '-products', '*', '-requires', 'Microsoft.Component.MSBuild', '-find', 'MSBuild\**\Bin\MSBuild.exe')
-        if ($VsVersion) { $q += '-version', @{ '2017' = '[15.0,16.0)'; '2019' = '[16.0,17.0)'; '2022' = '[17.0,18.0)'; '2026' = '[18.0,19.0)' }[$VsVersion] }
+        if ($VsVersion) { $q += '-version', (Get-VsRange $VsVersion) }
         $msbuild = & $VsWhere @q | Select-Object -First 1
     }
     if (-not $msbuild -and $VsVersion) { throw "VS $VsVersion の MSBuild.exe が見つかりません" }

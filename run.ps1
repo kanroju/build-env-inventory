@@ -34,7 +34,7 @@
     一度決めた値は work\<名前>\target.json に保存され、次回から省略できる。
 
 .PARAMETER VsVersion
-    ビルドに使う VS (2017 / 2019 / 2022 / 2026)。省略時は入っている中で最新のもの。target.json に保存される。
+    ビルドに使う VS (2017 / 2019 / 2022 / 2026 など、scripts\VsVersions.psd1 に載っている版)。省略時は入っている中で最新のもの。target.json に保存される。
     前回と違う版を指定すると、All は棚卸しと基準からやり直す。
 
 .PARAMETER Configuration
@@ -58,7 +58,7 @@ param(
     [string]   $Solution,
     [string[]] $Configuration,
     [string[]] $Platform,
-    [ValidateSet('2017', '2019', '2022', '2026')]
+    [ValidatePattern('^\d{4}$')]   # 対応する版は scripts\VsVersions.psd1
     [string]   $VsVersion,
     [switch]   $Force,
     [switch]   $SkipVsConfigExport,
@@ -92,6 +92,7 @@ $Scripts   = Join-Path $Root 'scripts'
 $TargetDir = Join-Path $Root "targets\$Name"
 $Work      = Join-Path $Root "work\$Name"
 $Utf8Bom   = New-Object Text.UTF8Encoding($true)
+. (Join-Path $Scripts 'VsVersions.ps1')
 
 if (-not (Test-Path $TargetDir -PathType Container)) {
     throw "targets\$Name がありません。対象のソースを置いてください: git clone <URL> targets\$Name"
@@ -149,7 +150,8 @@ if (Test-Path $P.Config) {
 function Save-Config { [IO.File]::WriteAllText($P.Config, ($cfg | ConvertTo-Json -Depth 4), $Utf8Bom) }
 
 if ($VsVersion) { $cfg.VsVersion = $VsVersion }
-$oldVs = $cfg.VsVersion -in '2017', '2019'   # .slnx を開けない VS
+Assert-VsVersion $cfg.VsVersion   # target.json に保存された版も確かめる
+$oldVs = $cfg.VsVersion -and -not (Get-VsInfo $cfg.VsVersion).Slnx   # .slnx を開けない VS
 $slnTypes = if ($oldVs) { @('*.sln') } else { @('*.sln', '*.slnx') }
 
 if ($Solution) { $cfg.Solution = $Solution }
@@ -247,7 +249,7 @@ function Install-Spec {
 function Invoke-Inventory {
     Write-Phase 'ステップ0: 棚卸し'
     if ($cfg.VsVersion) {   # 入っていない VS を指定したまま、棚卸しだけ終わってしまうのを防ぐ
-        $range = @{ '2017' = '[15.0,16.0)'; '2019' = '[16.0,17.0)'; '2022' = '[17.0,18.0)'; '2026' = '[18.0,19.0)' }[$cfg.VsVersion]
+        $range = Get-VsRange $cfg.VsVersion
         $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
         if (-not (Test-Path $vswhere) -or -not (& $vswhere -products * -requires Microsoft.Component.MSBuild -version $range -property installationPath)) {
             throw "VS $($cfg.VsVersion) (または Build Tools) がこの PC に入っていません"
@@ -544,6 +546,18 @@ function Invoke-Status {
     elseif (Test-Path (Join-Path $cfg.LayoutPath 'layout-manifest.json')) {
         $m = Get-Content (Join-Path $cfg.LayoutPath 'layout-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         Add-Check '3 レイアウト' 'レイアウト' 'OK' "$($cfg.LayoutPath) ($($m.FileCount) files, $($m.TotalSizeGB) GB)"
+        # VerifyExitCode が無い (古い manifest) か null (-SkipVerify) のときは、検証していないものとして INFO にする
+        $ve = if ($m.PSObject.Properties['VerifyExitCode']) { $m.VerifyExitCode } else { $null }
+        if ($null -eq $ve) { Add-Check '3 レイアウト' '--verify' 'INFO' '検証の結果が記録されていない (-SkipVerify か、記録する前のレイアウト)' }
+        elseif ($ve -ne 0) { Add-Check '3 レイアウト' '--verify' 'FAIL' "exit=$ve。--fix で修復するか、run.cmd <名前> Layout で作り直す" }
+        else { Add-Check '3 レイアウト' '--verify' 'OK' 'exit=0' }
+        # MissingComponents: カタログに無い (= 黙って入らない) ID。無いか null なら照合していない
+        # (if 式で受けると空の配列が $null になるので、プロパティを直接見る)
+        $mcProp = $m.PSObject.Properties['MissingComponents']
+        $mc = @(); if ($mcProp -and $null -ne $mcProp.Value) { $mc = @($mcProp.Value) }
+        if (-not $mcProp -or $null -eq $mcProp.Value) { Add-Check '3 レイアウト' 'カタログとの照合' 'INFO' 'コンポーネント ID の照合結果が記録されていない (Catalog.json が無いか、記録する前のレイアウト)' }
+        elseif ($mc.Count) { Add-Check '3 レイアウト' 'カタログとの照合' 'FAIL' "カタログに無い ID (入らない): $($mc -join ', ')。build.vsconfig を直して run.cmd <名前> Layout" }
+        else { Add-Check '3 レイアウト' 'カタログとの照合' 'OK' "$(@($m.Components).Count) 件すべてあり" }
         Add-Check '3 レイアウト' 'ISO' $(if (Test-Path "$($cfg.LayoutPath).iso") { 'OK' } else { 'TODO' }) "$($cfg.LayoutPath).iso"
     } else { Add-Check '3 レイアウト' 'レイアウト' 'FAIL' "layout-manifest.json がない: $($cfg.LayoutPath)" }
 

@@ -26,7 +26,7 @@ STATUS.md の判定:
 | `OK` | 自動で確認済み。見なくてよい |
 | `FAIL` | 失敗。内容欄のファイルを見て直し、そのフェーズを再実行する |
 | `TODO` | 人の判断が必要 |
-| `WARN` | 古い結果が残っている（棚卸しをやり直したのに仕様が古い、など） |
+| `WARN` | 結果が今の状態と合っていない（棚卸しをやり直したのに仕様が古い、`-VsVersion` を変えたのに前の版で作った棚卸し・基準が残っている、など） |
 | `NOTYET` | まだ実行していないフェーズ。「次のフェーズ」にコマンドが出る |
 | `INFO` | 参考情報（固定する版、使われた cl.exe の版など） |
 
@@ -92,8 +92,8 @@ work\<名前>\
 
 | フェーズ | 中身 | 飛ばす条件 |
 |---|---|---|
-| Inventory | ステップ0 棚卸し（`Collect-BuildEnv.ps1`。**Rebuild** するので今ある成果物は上書き） | 棚卸しの zip がある |
-| Baseline | 仕様ファイルを外した状態でビルドし、基準レポートを作る | 全構成の基準がある |
+| Inventory | ステップ0 棚卸し（`Collect-BuildEnv.ps1`。**Rebuild** するので今ある成果物は上書き） | 棚卸しの zip があり、今と同じ `-VsVersion` で作ったもの |
+| Baseline | 仕様ファイルを外した状態でビルドし、基準レポートを作る | 全構成の基準があり、今と同じ `-VsVersion` で作ったもの |
 | Triage | ステップ1 仕分け表。前回の Decision / Owner / Notes は引き継ぐ | 飛ばさない |
 | Spec | ステップ2 バージョン固定の仕様 | 最新の棚卸しから作ってある |
 | HostVerify | ステップ4 仕様ファイルを置き、環境変数と PATH を絞ってビルドし、基準と比べる | 飛ばさない |
@@ -133,7 +133,7 @@ STATUS.md の「対応が必要なもの」に出たものを片づけます。�
   - `Locale` → `Image`（VM の言語とロケールは `vm.pkrvars.hcl` に自動で入ります）
 - `Image` にしたもの（Locale 以外）は、STATUS.md に `TODO` として残ります。`packer\deps\` に置き、`packer\deps\install.ps1` に手順を書きます。
 
-**仕様 `work\<名前>\spec\spec.md` の「要確認」** — STATUS.md にそのまま転記されます。VS の標準のツールセット（2017 = v141、2019 = v142、2022 = v143、2026 = v145）だけを使い、MSVC が1つなら、通常は「なし」です。
+**仕様 `work\<名前>\spec\spec.md` の「要確認」** — STATUS.md にそのまま転記されます。VS の標準のツールセット（2017 = v141、2019 = v142、2022 = v143、2026 = v145。`scripts\VsVersions.psd1` の `Toolset`）だけを使い、MSVC が1つなら、通常は「なし」です。
 
 **`build.vsconfig`**（任意）— `removed-components.txt` は、ビルドに使った VS から外したコンポーネントの一覧です。足りないものがあればステップ5の VM ビルドで失敗するので、そのときに `build.vsconfig` に戻します。
 
@@ -141,7 +141,7 @@ STATUS.md の「対応が必要なもの」に出たものを片づけます。�
 
 ## 3. オフラインレイアウト
 
-1. **ブートストラッパーを入手する**: VS のリリース履歴ページで、STATUS.md の「固定する版」の VS の行にある Build Tools のリンクからダウンロードします。
+1. **ブートストラッパーを入手する**: VS のリリース履歴ページで、STATUS.md の「固定する版」の VS の行にある Build Tools のリンクからダウンロードします（入手先は `spec.md` の「次にやること」にも出ます。元は `scripts\VsVersions.psd1` の `HistoryUrl` / `FixedBootstrapper`）。
    - VS 2026: https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-history
    - VS 2022: https://learn.microsoft.com/en-us/visualstudio/releases/2022/release-history
    - VS 2019: https://learn.microsoft.com/en-us/visualstudio/releases/2019/history
@@ -153,7 +153,7 @@ STATUS.md の「対応が必要なもの」に出たものを片づけます。�
 .\run.cmd <名前> Layout -Bootstrapper C:\VSLayout\vs_buildtools_<版>.exe -BootstrapperSha256 <ダウンロード URL の途中にある 64 桁>
 ```
 
-- 自動で行うこと: 署名が Microsoft Corporation の Valid であることの確認、SHA256 の照合（`-BootstrapperSha256` を付けたとき）、版と仕様の照合、レイアウトの作成と `--verify`、ISO の作成（Windows ADK の `oscdimg.exe` があるとき）、`work\<名前>\vm.pkrvars.hcl` の作成。
+- 自動で行うこと: 署名が Microsoft Corporation の Valid であることの確認、SHA256 の照合（`-BootstrapperSha256` を付けたとき）、ブートストラッパーの版と仕様の VS の版の表示、レイアウトの作成と `--verify`（失敗すると STATUS.md で `FAIL`）、コンポーネント ID とレイアウトのカタログの照合（無い ID があると `FAIL`。ブートストラッパーは無い ID を黙って飛ばして成功扱いにするため）、ISO の作成（Windows ADK の `oscdimg.exe` があるとき）、`work\<名前>\vm.pkrvars.hcl` の作成。
 - 作成先の既定は `C:\VSLayout\BuildTools_<版>\` と同名の `.iso` です。変えるときは `-LayoutPath` を付けます（`target.json` に記録されます）。
 - `oscdimg.exe` がなかった場合は、Windows ADK の Deployment Tools を入れて同じコマンドをもう一度実行すれば ISO も作られます。
 - MFCApplication1 では、6コンポーネント＋言語パック ja-JP / en-US で 651 ファイル、1.99 GB でした。
@@ -211,12 +211,42 @@ $env:PKR_VAR_admin_password = '<強いパスワード>'
 
 ---
 
+## 新しい VS に対応する
+
+VS の版ごとに違う値は、`scripts\VsVersions.psd1` の表だけに書いてあります。新しい VS が出たら、次の手順で対応します。
+
+1. 表に 1 行足す（例: `'2028' = @{ Major = 19; Toolset = 'v150'; HistoryUrl = '<リリース履歴のページ>' }`）。項目の意味は表の冒頭のコメントにあります。省略した項目は既定値（`.slnx` を開ける、`--config` で渡す、版は完全一致）になります。
+2. その VS が入った PC で `.\run.cmd <名前> -VsVersion 2028` を実行し、STATUS.md の 0〜4 が `OK` になることを確かめる。
+3. `Layout` を実行し、コンポーネント ID のエラーが出ないことを確かめる。ID の形が変わっていた場合は、表の項目を足すか `Step2-New-BuildSpec.ps1` を直す。
+
+表に無い版を `-VsVersion` に指定すると、対応している版の一覧を出して止まります。表に無い VS で棚卸しをすると、spec.md の「要確認」に表に足すよう出ます。
+
+---
+
 ## VS 2017 / 2019 の確認状況
 
-VS 2017 / 2019 の入った PC ではまだ実行していません。確認したのは、模擬の棚卸しデータからの仕様の生成と、Build Tools 2022 で v142 のプロジェクトをホスト検証まで通すことです。最初の実行では次を確認してください。
+**棚卸しからレイアウトの作成まで（ステップ0〜4）は、実機で確認済みです**（2026-12-17）。VS 2026 / Build Tools 2022 / 2019 / 2017 を並べて入れた PC で、MFCApplication1 のコピーを使いました。
 
-- `.vsconfig` の書き出しが成功すること（STATUS.md の `summary.json` の行と `errors.log`）
-- レイアウトの作成でコンポーネント ID のエラーが出ないこと（VS 2017 / 2019 では `--config` の代わりに `--add` で渡しています）
+| | VS 2019 | VS 2017 |
+|---|---|---|
+| 入れたもの | Build Tools 16.11.65（16.11.38010.14） | Build Tools 15.9.87（15.9.38010.15） |
+| 対象 | `.sln`、v142、SDK 10.0.19041.0 | `.sln`、v141、SDK 10.0.19041.0、C++17 |
+| 使われた cl / link | 19.29.30159 / 14.29.30159（MSVC 14.29.30133） | 19.16.27054 / 14.16.27054（MSVC 14.16.27023） |
+| ホスト検証 | 4 構成とも `Match` | 4 構成とも `Match` |
+| `build.vsconfig` | VCTools、VC.Tools.x86.x64、CoreBuildTools、ATL、ATLMFC、Windows10SDK.19041 | 同じ |
+| ブートストラッパー | リリース履歴の 16.11.65 の行の Build Tools（SHA256 を URL の 64 桁と照合） | `https://aka.ms/vs/15/release/vs_buildtools.exe`（15.9.38010.15） |
+| レイアウト | 694 ファイル、2.02 GB。`--verify` exit=0、カタログとの照合 6 件すべてあり | 394 ファイル、1.37 GB。`--verify` exit=0、カタログとの照合 6 件すべてあり |
+
+- `-VsVersion` で選んだ版の MSBuild と cl.exe が使われ、仕様の範囲（`[16.11,16.12)` / `[15.9,15.10)`）、VS 2017 の `VsVersionMatchPrefix = 15.9` と固定リンクも想定どおり出ました。ガード `BuildEnvGuard` は MSBuild 15.9 でも動きます。
+- **VS 2017 の SDK**: 今の 15.9 のカタログには `Windows10SDK.17763` が無く、`19041` があります。ブートストラッパーはカタログに無い ID を**黙って飛ばし、終了コード 0 で終わります**（`%TEMP%\dd_installer_*.log` に `Cannot find package ... in product graph` とだけ出る）。そのため Layout はレイアウトの `Catalog.json` と照合し、無い ID があれば STATUS.md の「カタログとの照合」が `FAIL` になります。
+- **VS 2017 の C++ 言語標準**: VS 2017 は `stdcpp20` を受け付けません（棚卸しのビルドで `FAIL` になります）。
+- **レイアウト**: VS 2017 / 2019 では、部品を `--add` で 1 つずつ渡して作れます。どちらも、レイアウトに `Win10SDK_10.0.19041` と、MSVC の版（14.16 系 / 14.29 系）のパッケージが入っていることを確かめました。
+
+まだ確認していないこと:
+
+- `.vsconfig` の書き出し（管理者でなかったので `-SkipVsConfigExport` を付けた）。STATUS.md の `summary.json` の行と `errors.log` を見てください。
+- レイアウトからのインストール（`Install-FromLayout.ps1`。VS 2017 の 15.9 の扱いを含む）と、それ以降（ステップ5）。
+- ISO の作成（この PC には Windows ADK の `oscdimg.exe` が無い）。
 
 ---
 

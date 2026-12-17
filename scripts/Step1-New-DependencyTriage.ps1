@@ -40,12 +40,13 @@ param(
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'VsVersions.ps1')
 
 # --- 入力を開く (zip なら一時フォルダへ展開) ---------------------------------
 $InventoryPath = (Resolve-Path $InventoryPath).Path
 if ($InventoryPath -like '*.zip') {
     $inv = Join-Path $env:TEMP ("inv_" + [IO.Path]::GetFileNameWithoutExtension($InventoryPath))
-    if (-not (Test-Path $inv)) { Expand-Archive $InventoryPath $inv }
+    if (-not (Get-ChildItem $inv -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)) { Expand-Archive $InventoryPath $inv -Force }   # 中身が消えた展開先 (%TEMP% の掃除など) は展開し直す
 } else { $inv = $InventoryPath }
 if (-not $OutDir) { $OutDir = Join-Path (Split-Path $InventoryPath -Parent) 'triage' }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -118,7 +119,8 @@ foreach ($r in Read-Csv '2-build\environment\env-build-related.csv') {
 $native = ''
 $p = Join-Path $inv '2-build\build-logs\msbuild-path.txt'
 if ((Test-Path $p) -and (Get-Content $p -Raw -Encoding UTF8) -match '(?m)^\s*(\d+)\.\d+\.\d+') {
-    $native = @{ '15' = 'v141'; '16' = 'v142' }[$Matches[1]]
+    $i = Get-VsInfo -Major ([int]$Matches[1])
+    if ($i) { $native = $i.Toolset }
 }
 foreach ($v in $settings | Where-Object Setting -eq 'PlatformToolset' | Select-Object -ExpandProperty Value -Unique) {
     if ($v -ne $native -and $v -match '_xp$|^v1[0-3]\d$|^v14[0-2]$') {

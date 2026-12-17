@@ -92,7 +92,7 @@ try {
     Compress-Archive -Path $items.FullName -DestinationPath $srcZip -Force
     Invoke-Command -Session $s { New-Item -ItemType Directory -Force -Path C:\build\src, C:\build\scripts, C:\build\baseline, C:\build\out | Out-Null }
     Copy-Item $srcZip -Destination 'C:\build\src.zip' -ToSession $s
-    Copy-Item (Join-Path $PSScriptRoot '*.ps1') -Destination 'C:\build\scripts' -ToSession $s
+    Copy-Item (Join-Path $PSScriptRoot '*.ps1'), (Join-Path $PSScriptRoot '*.psd1') -Destination 'C:\build\scripts' -ToSession $s   # Invoke-Build.ps1 が VsVersions.psd1 を読む
     if ($Spec)        { Copy-Item $Spec -Destination 'C:\build\build-spec.json' -ToSession $s }
     if ($BaselineDir) { Copy-Item (Join-Path $BaselineDir '*.json') -Destination 'C:\build\baseline' -ToSession $s }
 

@@ -32,11 +32,12 @@ param(
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'VsVersions.ps1')
 
 $InventoryPath = (Resolve-Path $InventoryPath).Path
 if ($InventoryPath -like '*.zip') {
     $inv = Join-Path $env:TEMP ("inv_" + [IO.Path]::GetFileNameWithoutExtension($InventoryPath))
-    if (-not (Test-Path $inv)) { Expand-Archive $InventoryPath $inv }
+    if (-not (Get-ChildItem $inv -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)) { Expand-Archive $InventoryPath $inv -Force }   # 中身が消えた展開先 (%TEMP% の掃除など) は展開し直す
 } else { $inv = $InventoryPath }
 if (-not $OutDir) { $OutDir = Join-Path (Split-Path $InventoryPath -Parent) 'spec' }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -94,15 +95,16 @@ $vsVersion = if ($vsInst) { $vsInst.installationVersion } else { '' }
 $vsShort   = if ($vsInst -and $vsInst.PSObject.Properties['catalog']) { $vsInst.catalog.productDisplayVersion } else { $vsVersion }
 $vsMajor = $null; $vsMinor = $null
 if ($vsVersion -match '^(\d+)\.(\d+)') { $vsMajor = [int]$Matches[1]; $vsMinor = [int]$Matches[2] }
-# その VS の標準ツールセットと、ブートストラッパーの入手先
-$nativeToolset = @{ '15' = 'v141'; '16' = 'v142'; '17' = 'v143'; '18' = 'v145' }["$vsMajor"]
-$historyUrl = @{
-    '15' = 'https://learn.microsoft.com/en-us/visualstudio/releasenotes/vs2017-relnotes-history'
-    '16' = 'https://learn.microsoft.com/en-us/visualstudio/releases/2019/history'
-    '17' = 'https://learn.microsoft.com/en-us/visualstudio/releases/2022/release-history'
-    '18' = 'https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-history'
-}["$vsMajor"]
-if ($vsMajor -eq 15 -and $vsMinor -lt 9) { $todo.Add("VS 2017 $vsShort 用のブートストラッパーは入手できない見込みです (確認できたのは 15.9 の最新版だけ)。VS を 15.9 に更新してから棚卸しをやり直すことを検討してください。") }
+# その VS の標準ツールセットと、ブートストラッパーの入手先 (VsVersions.psd1)
+$vsInfo = if ($vsMajor) { Get-VsInfo -Major $vsMajor }
+if ($vsMajor -and -not $vsInfo) {
+    $todo.Add("VS $vsShort (メジャー $vsMajor) は scripts\VsVersions.psd1 に載っていません。表に 1 行足してから仕様を作り直してください (標準ツールセット・ブートストラッパーの入手先が決まらないため)。")
+    $vsInfo = [pscustomobject]@{ Year = ''; Toolset = ''; HistoryUrl = ''; FixedBootstrapper = ''; MatchPrefix = ''; SdkDesktopSuffix = @(); PinnedToolsId = $false }
+}
+$nativeToolset = if ($vsInfo) { $vsInfo.Toolset } else { $null }
+$historyUrl    = if ($vsInfo) { $vsInfo.HistoryUrl } else { $null }
+$matchPrefix   = if ($vsInfo) { $vsInfo.MatchPrefix } else { '' }
+if ($matchPrefix -and $vsVersion -notlike "$matchPrefix.*") { $todo.Add("VS $($vsInfo.Year) $vsShort 用のブートストラッパーは入手できない見込みです (確認できたのは $matchPrefix の最新版だけ)。VS を $matchPrefix に更新してから棚卸しをやり直すことを検討してください。") }
 
 # --- Windows SDK (ログで一番多く参照された版) ---------------------------------
 # SDK 8.1 のビルドでも UCRT だけは Windows Kits\10 から来るので、ucrt は分けて数える
@@ -171,7 +173,7 @@ $pinned = @(Get-PinnedIds 'x86\.x64')
 if ($needAtl) { $pinned += Get-PinnedIds 'ATL' }
 if ($needMfc) { $pinned += Get-PinnedIds 'MFC' }
 # VS 2017 の版指定 ID は形が違う (VC.Tools.14.15 など)
-if ($vsMajor -eq 15 -and $msvcMmRe) { $pinned += @($existingUsed | Where-Object { $_ -match "^Microsoft\.VisualStudio\.Component\.VC\.Tools\.$msvcMmRe$" }) }
+if ($vsInfo -and $vsInfo.PinnedToolsId -and $msvcMmRe) { $pinned += @($existingUsed | Where-Object { $_ -match "^Microsoft\.VisualStudio\.Component\.VC\.Tools\.$msvcMmRe$" }) }
 foreach ($id in $pinned) { $comp.Add($id) }
 if ($pinned.Count) { $notes.Add("MSVC $msvc の版指定コンポーネントが既存の .vsconfig にあったので追加しました: $($pinned -join ', ')") }
 foreach ($t in $toolsets) {
@@ -189,7 +191,7 @@ if ($sdk -eq '8.1') { $comp.Add('Microsoft.VisualStudio.Component.Windows81SDK')
 elseif ($sdk -match '^10\.0\.(\d+)\.0$') {
     $b = [int]$Matches[1]
     $id = if ($b -ge 22000) { "Microsoft.VisualStudio.Component.Windows11SDK.$b" } else { "Microsoft.VisualStudio.Component.Windows10SDK.$b" }
-    if ($vsMajor -eq 15 -and $b -in 15063, 16299) { $id += '.Desktop' }   # VS 2017 ではこの2つだけ Desktop / UWP に分かれている
+    if ($vsInfo -and $b -in $vsInfo.SdkDesktopSuffix) { $id += '.Desktop' }   # VS 2017 では 15063 / 16299 だけ Desktop / UWP に分かれている
     $comp.Add($id)
 }
 if ($spectre) {
@@ -229,6 +231,7 @@ $spec = [ordered]@{
     VisualStudioDisplay  = $vsShort            # 例: 17.8.3
     VisualStudioProduct  = $(if ($vsInst) { $vsInst.productId } else { '' })
     VsVersionRange       = $(if ($vsMajor) { "[$vsMajor.$vsMinor,$vsMajor.$($vsMinor + 1))" } else { '' })
+    VsVersionMatchPrefix = $matchPrefix         # 例: 15.9 (入った VS の版はこの先頭まで一致すればよい。空なら完全一致)
     MsvcToolsVersion     = $msvc
     MsvcToolsVersionSource = $msvcSource       # BuildLog / InstalledDefault
     MsvcToolsPaths       = @($clPaths)
@@ -321,8 +324,8 @@ $md = @(
 $md += $(if ($todo.Count) { $todo | ForEach-Object { "- $_" } } else { '- なし' })
 $md += @('', '## メモ', '')
 $md += $(if ($notes.Count) { $notes | ForEach-Object { "- $_" } } else { '- なし' })
-$getBoot = if ($vsMajor -eq 15) { '- VS 2017 は版ごとのブートストラッパーを確認できていないので、15.9 の最新版を使う: https://aka.ms/vs/15/release/vs_buildtools.exe' }
-           else { "- Visual Studio のリリース履歴のページから、**$vsShort** 固定のブートストラッパー (vs_buildtools.exe) を入手する: $historyUrl" }
+$getBoot = if ($vsInfo -and $vsInfo.FixedBootstrapper) { "- VS $($vsInfo.Year) は版ごとのブートストラッパーを確認できていないので、$(if ($matchPrefix) { "$matchPrefix の" })最新版を使う: $($vsInfo.FixedBootstrapper)" }
+           else { "- Visual Studio のリリース履歴のページから、**$vsShort** 固定のブートストラッパー (vs_buildtools.exe) を入手する$(if ($historyUrl) { ": $historyUrl" } else { '。' })" }
 $md += @('', '## 次にやること', '', $getBoot,
     '- build.vsconfig を見直す (removed-components.txt に、既存環境から外したコンポーネントが並んでいます)。',
     '- Directory.Build.props / .targets をリポジトリのルートに置き (既存があれば統合)、今のマシンでビルドが通ることを確認する。')

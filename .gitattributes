@@ -1,3 +1,4 @@
 *.ps1 text eol=crlf
 *.pkrtpl text eol=crlf
 *.cmd text eol=crlf
+*.psd1 text eol=crlf

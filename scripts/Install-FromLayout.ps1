@@ -92,9 +92,11 @@ if ((Test-Path $specFile) -and (Test-Path $vswhere)) {
     $spec = Get-Content $specFile -Raw -Encoding UTF8 | ConvertFrom-Json
     $installedVersion = & $vswhere -path $InstallPath -property installationVersion | Select-Object -First 1
     $ok = $true
-    # VS 2017 は 15.9 の最新版のブートストラッパーしか使えないので、15.9 まで一致すればよい (MSVC と SDK は下で完全一致を見る)
+    # VS 2017 は 15.9 の最新版のブートストラッパーしか使えないので、仕様の VsVersionMatchPrefix (15.9) まで一致すればよい
+    # (MSVC と SDK は下で完全一致を見る)
+    $prefix = if ($spec.PSObject.Properties['VsVersionMatchPrefix']) { $spec.VsVersionMatchPrefix } else { '' }
     $sameVs = $installedVersion -eq $spec.VisualStudioVersion -or
-              ($spec.VisualStudioVersion -like '15.9.*' -and $installedVersion -like '15.9.*')
+              ($prefix -and $spec.VisualStudioVersion -like "$prefix.*" -and $installedVersion -like "$prefix.*")
     if ($spec.VisualStudioVersion -and -not $sameVs) {
         Write-Warning "VS のバージョンが仕様と違います: 入った=$installedVersion 仕様=$($spec.VisualStudioVersion)"; $ok = $false
     }

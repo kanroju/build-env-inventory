@@ -55,7 +55,7 @@ if ($InventoryPath -like '*.zip') {
     if (Test-Path (Join-Path $sibling 'summary.json')) { $inv = $sibling }
     else {
         $inv = Join-Path $env:TEMP ("inv_" + [IO.Path]::GetFileNameWithoutExtension($InventoryPath))
-        if (-not (Test-Path $inv)) { Expand-Archive $InventoryPath $inv }
+        if (-not (Get-ChildItem $inv -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)) { Expand-Archive $InventoryPath $inv -Force }   # 中身が消えた展開先 (%TEMP% の掃除など) は展開し直す
     }
 } else { $inv = $InventoryPath }
 
@@ -269,6 +269,7 @@ if ($LayoutPath) {
         Bootstrapper = Get-Prop $m 'Bootstrapper'; BootstrapperVersion = Get-Prop $m 'BootstrapperVersion'
         BootstrapperSha256 = Get-Prop $m 'BootstrapperSha256'; Languages = @(Get-Prop $m 'Languages')
         FileCount = Get-Prop $m 'FileCount'; TotalSizeGB = Get-Prop $m 'TotalSizeGB'
+        VerifyExitCode = Get-Prop $m 'VerifyExitCode'
         Iso = $iso; IsoExists = (Test-Path -LiteralPath $iso)
     }
 }
@@ -330,7 +331,7 @@ if ($PackerDir -and $vmName) {
     $vz = Join-Path $PackerDir "output-$vmName-vm-inventory.zip"
     if (Test-Path $vz) {
         $vd = Join-Path $env:TEMP ("vminv_" + (Get-FileHash $vz -Algorithm SHA256).Hash.Substring(0, 12))
-        if (-not (Test-Path $vd)) { Expand-Archive $vz $vd }
+        if (-not (Get-ChildItem $vd -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)) { Expand-Archive $vz $vd -Force }   # 中身が消えた展開先 (%TEMP% の掃除など) は展開し直す
         $root = Get-ChildItem $vd -Recurse -Filter summary.json | Select-Object -First 1
         $base = $(if ($root) { $root.DirectoryName } else { $vd })
         $vvs  = @(Read-CsvAt (Join-Path $base '1-installed\visualstudio\vs-instances.csv'))
@@ -340,8 +341,9 @@ if ($PackerDir -and $vmName) {
         $checks = @()
         if ($spec) {
             $vsVers = @($vvs | ForEach-Object { $_.InstallVersion })
+            $prefix = Get-Prop $spec 'VsVersionMatchPrefix'   # VS 2017 は 15.9 まで一致すればよい (Install-FromLayout.ps1 と同じ)
             $checks += [pscustomobject]@{ Item = 'Visual Studio'; Spec = $spec.VisualStudioVersion; Vm = ($vsVers -join ', '); Ok = ($vsVers -contains $spec.VisualStudioVersion -or
-                            ($spec.VisualStudioVersion -like '15.9.*' -and @($vsVers -like '15.9.*').Count)) }   # VS 2017 は 15.9 まで一致すればよい (Install-FromLayout.ps1 と同じ)
+                            ($prefix -and $spec.VisualStudioVersion -like "$prefix.*" -and @($vsVers -like "$prefix.*").Count -gt 0)) }
             $msvc = @($vtl | ForEach-Object { $_.Version })
             $checks += [pscustomobject]@{ Item = 'MSVC'; Spec = $spec.MsvcToolsVersion; Vm = ($msvc -join ', '); Ok = ($msvc -contains $spec.MsvcToolsVersion) }
             $sdks = @($vsdk | ForEach-Object { $_.Version })
@@ -524,6 +526,7 @@ if ($image.Layout) {
     W "| SHA256 | $(Show $L.BootstrapperSha256) |"
     W "| 言語 | $(Show (@($L.Languages) -join ', ')) |"
     W "| ファイル数 / サイズ | $(Show $L.FileCount) / $(Show $L.TotalSizeGB) GB |"
+    W "| --verify | $(if ($null -eq $L.VerifyExitCode) { '— (記録なし)' } elseif ($L.VerifyExitCode -eq 0) { 'OK (exit=0)' } else { "**失敗 (exit=$($L.VerifyExitCode))**" }) |"
     W "| ISO | $($L.Iso) $(if ($L.IsoExists) { '(あり)' } else { '(なし)' }) |"
 } else { W '- 未作成 (Layout フェーズ未実行)' }
 W ''

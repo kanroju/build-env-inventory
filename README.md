@@ -4,7 +4,7 @@ Windows の MSVC/MFC プロジェクトについて、今のビルドマシン�
 
 > **注意:** ステップ0〜4は、VS 2026 の MFC プロジェクト（MFCApplication1）で実機での動作を確認済みです。ステップ5（Packer による VM 化）は未検証です。
 
-対応する Visual Studio は **2017 / 2019 / 2022 / 2026** です。ただし 2017 と 2019 は、その VS が入った実機ではまだ確認していません。
+対応する Visual Studio は **2017 / 2019 / 2022 / 2026** です。2017 と 2019 は、棚卸しからレイアウトの作成までを実機で確認済みで、レイアウトからのインストール以降は未確認です。版ごとの違いは [scripts/VsVersions.psd1](scripts/VsVersions.psd1) の表にまとめてあり、新しい VS にはこの表に 1 行足して対応します（[RUNBOOK](docs/RUNBOOK.md#新しい-vs-に対応する)）。
 
 ## 使い方
 
@@ -22,7 +22,7 @@ git clone <対象リポジトリの URL> targets\MyApp     # 対象のソース�
 - 同じく毎回、取得した情報を `work\<名前>\build-env-report.md`（と `.json`）にまとめます。実際に使われたコンパイラ・リンカ・リソースコンパイラの実体と版、構成ごとのオプション、成果物の PE ヘッダー、再現先のイメージ（OS・ロケール、Build Tools の版とコンポーネント、レイアウト、Packer の変数、VHDX）が1つにまとまっています。
 - 続き（オフラインレイアウト、VM イメージ、VM ビルド）も `run.cmd <名前> <フェーズ>` で実行します。
 
-手順の全体と人が判断するものは [docs/RUNBOOK.md](docs/RUNBOOK.md)、各ステップの考え方と個々のスクリプトの詳細は [docs/GUIDE.md](docs/GUIDE.md) にあります。
+手順の全体と人が判断するものは [docs/RUNBOOK.md](docs/RUNBOOK.md)、各ステップの考え方と個々のスクリプトの詳細は [docs/GUIDE.md](docs/GUIDE.md)、満たすべき振る舞いの一覧（EARS 形式）は [docs/SPEC.md](docs/SPEC.md) にあります。
 
 ## フェーズ
 
