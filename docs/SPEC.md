@@ -298,8 +298,9 @@ build-env-inventory が満たすべき振る舞いを、EARS（Easy Approach to 
 | LAY-105 | 異常 | **もし** レイアウトの作成が 0 / 3010 以外で終わった **ならば**、Step3 は失敗すること。 |
 | LAY-106 | 複合 | `-SkipVerify` が無い場合、Step3 は、レイアウト内のブートストラッパーで `--verify` を実行し、その終了コードを記録すること。 |
 | LAY-110 | 異常 | **もし** `--verify` が 0 以外で終わった **ならば**、Step3 は、`--fix` での修復を促す警告を出し、レイアウトの作成は続けること（合否は判定 ST-021 で出す）。 |
+| LAY-111 | 常時 | Step3 は、`build.vsconfig` のコンポーネント ID を、レイアウトの `Catalog.json` のパッケージ ID と大文字小文字を区別せずに照合し、無いものを警告すること（ブートストラッパーはカタログに無い ID を飛ばして終了コード 0 で終わるため）。`Catalog.json` が無ければ、照合できない旨を警告すること（合否は判定 ST-022 で出す）。 |
 | LAY-107 | 常時 | Step3 は、`build.vsconfig`・`build-spec.json`・`Install-FromLayout.ps1` をレイアウトのルートに同梱すること。 |
-| LAY-108 | 常時 | Step3 は、`layout-manifest.json` に作成日時・作成 PC・ブートストラッパーの名前・SHA256・版・言語・`--verify` の終了コード（`VerifyExitCode`。実行しなかったときは null）・コンポーネント・ファイル数・合計サイズ（GB）を書くこと。 |
+| LAY-108 | 常時 | Step3 は、`layout-manifest.json` に作成日時・作成 PC・ブートストラッパーの名前・SHA256・版・言語・`--verify` の終了コード（`VerifyExitCode`。実行しなかったときは null）・コンポーネント・カタログに無いコンポーネント（`MissingComponents`。照合できなかったときは null）・ファイル数・合計サイズ（GB）を書くこと。 |
 | LAY-109 | オプション | `-IsoPath` がある場合、Step3 は、oscdimg でラベル `VSLAYOUT` の UDF ISO を作ること。oscdimg が無いか失敗したら失敗すること。 |
 
 ## 11. レイアウトからのインストール（`Install-FromLayout.ps1`）
@@ -369,6 +370,7 @@ build-env-inventory が満たすべき振る舞いを、EARS（Easy Approach to 
 | ST-019 | 常時 | 判定は、レイアウトの `layout-manifest.json` があれば `OK`（ファイル数とサイズ付き）、記録した場所にそれが無ければ `FAIL`、ISO が無ければ `TODO` とすること。 |
 | ST-020 | 常時 | 判定は、`vm.pkrvars.hcl` に `REPLACE_ME` が残っていれば `TODO`、記録した VHDX が無ければ `FAIL` とすること。 |
 | ST-021 | 常時 | 判定は、`layout-manifest.json` の `VerifyExitCode` が 0 なら `OK`、0 以外なら `FAIL`、無いか null なら検証していないものとして `INFO` とすること。 |
+| ST-022 | 常時 | 判定は、`layout-manifest.json` の `MissingComponents` が空の配列なら `OK`、1 件以上なら `FAIL`、無いか null なら照合していないものとして `INFO` とすること。 |
 
 ## 14. ビルド環境レポート（Report / `New-BuildEnvReport.ps1`）
 
@@ -412,6 +414,7 @@ build-env-inventory が満たすべき振る舞いを、EARS（Easy Approach to 
 |---|---|---|
 | A-6 | Step1 の標準ツールセットの対応に 2022 / 2026 が無く、TRI-006 と食い違っていた（v143 以降は対象外なので、結果には影響しなかった） | 版の表から読むようにした（CFG-012） |
 | A-7 | zip の展開先が %TEMP% に空のまま残っていると、Step1 / Step2 が何も読まないまま進んでいた | ファイルが無ければ展開し直すようにした（TRI-001） |
+| A-8 | VS 2017 15.9 のブートストラッパーは、カタログに無い ID（`Windows10SDK.17763`）を黙って飛ばし、終了コード 0 で終わった（実機で確認）。レイアウトでも同じことが起きると、Layout が `OK` のまま SDK などが抜ける | Step3 でカタログと照合し、判定で `FAIL` にするようにした（LAY-111、ST-022） |
 
 仕様を起こしたときに見つかったものは、次のように解決済みです。
 
@@ -428,4 +431,4 @@ build-env-inventory が満たすべき振る舞いを、EARS（Easy Approach to 
 次の要求は、実機で動作を確認していません（README・RUNBOOK の記載による）。
 
 - §11、§12 のすべて（Install-FromLayout、Packer、VmImage、VmBuild）
-- VS 2017 / 2019 に関わる要求（CFG-006、COL-016 の 2017 / 2019、SPC-011、SPC-108 の `.Desktop`、SPC-206 の VS 2017、LAY-104、INS-008 の 15.9）
+- VS 2017 / 2019 のうち、レイアウト以降と、.vsconfig の書き出しに関わる要求（LAY-104、LAY-111、COL の .vsconfig の書き出し、SPC-108 の `.Desktop`、INS-008 の 15.9）。棚卸しからホスト検証まで（CFG-006、COL-016、SPC-206 の VS 2017 など）は、2026-12-17 に実機で確認した（RUNBOOK「VS 2017 / 2019 の確認状況」）

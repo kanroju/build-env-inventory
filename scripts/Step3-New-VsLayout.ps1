@@ -5,7 +5,7 @@
 .DESCRIPTION
     1. ブートストラッパーのバージョンを表示し、build-spec.json の VS バージョンと照合する
     2. vs_buildtools.exe --layout で、build.vsconfig のコンポーネントだけをダウンロードする
-    3. --verify でレイアウトを検証する
+    3. --verify でレイアウトを検証し、build.vsconfig の ID がレイアウトの Catalog.json にあるか照合する
     4. build.vsconfig / build-spec.json / Install-FromLayout.ps1 をレイアウトのルートに同梱する
     5. layout-manifest.json (ブートストラッパーのハッシュ、ファイル数、サイズ) を書く
     6. (任意) Packer に渡すための ISO を作る (Windows ADK の oscdimg.exe が必要)
@@ -84,6 +84,20 @@ if (-not $SkipVerify) {
     if ($verifyExit -ne 0) { Write-Warning "検証で問題が見つかりました (exit=$verifyExit)。--fix での修復を検討してください。" }
 }
 
+# カタログに無い ID は、ブートストラッパーが警告だけ出して飛ばし、終了コード 0 で終わる
+# (VS 2017 15.9 の Windows10SDK.17763 で確認)。レイアウトの Catalog.json と照合し、
+# 結果を layout-manifest.json の MissingComponents に残す (照合できなければ null)。run.ps1 の判定が 1 件以上を FAIL にする
+$components = @((Get-Content $vsconfig -Raw | ConvertFrom-Json).components)
+$missingComponents = $null
+$catalog = Join-Path $LayoutPath 'Catalog.json'
+if (Test-Path $catalog) {
+    $ids = @{}
+    foreach ($pk in (Get-Content $catalog -Raw -Encoding UTF8 | ConvertFrom-Json).packages) { $ids[$pk.id.ToLowerInvariant()] = $true }
+    $missingComponents = @($components | Where-Object { -not $ids.ContainsKey($_.ToLowerInvariant()) })
+    if ($missingComponents.Count) { Write-Warning "レイアウトのカタログに無いコンポーネントがあります (入りません): $($missingComponents -join ', ')。build.vsconfig を直して作り直してください。" }
+    else { Write-Host "コンポーネント: $($components.Count) 件すべてカタログにあります" }
+} else { Write-Warning "Catalog.json が無いので、コンポーネント ID を照合できません: $catalog" }
+
 # --- 4. 同梱 -------------------------------------------------------------------
 Copy-Item $vsconfig (Join-Path $LayoutPath 'build.vsconfig') -Force
 if (Test-Path $specFile) { Copy-Item $specFile (Join-Path $LayoutPath 'build-spec.json') -Force }
@@ -99,7 +113,8 @@ $manifest = [ordered]@{
     BootstrapperVersion = $bi.FileVersion
     Languages           = $Lang
     VerifyExitCode      = $verifyExit
-    Components         = (Get-Content $vsconfig -Raw | ConvertFrom-Json).components
+    Components          = $components
+    MissingComponents   = $missingComponents
     FileCount           = $files.Count
     TotalSizeGB         = [math]::Round(($files | Measure-Object Length -Sum).Sum / 1GB, 2)
 }

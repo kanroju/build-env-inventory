@@ -4,7 +4,7 @@ Windows の MSVC/MFC プロジェクトについて、今のビルドマシン�
 
 > **注意:** ステップ0〜4は、VS 2026 の MFC プロジェクト（MFCApplication1）で実機での動作を確認済みです。ステップ5（Packer による VM 化）は未検証です。
 
-対応する Visual Studio は **2017 / 2019 / 2022 / 2026** です。ただし 2017 と 2019 は、その VS が入った実機ではまだ確認していません。版ごとの違いは [scripts/VsVersions.psd1](scripts/VsVersions.psd1) の表にまとめてあり、新しい VS にはこの表に 1 行足して対応します（[RUNBOOK](docs/RUNBOOK.md#新しい-vs-に対応する)）。
+対応する Visual Studio は **2017 / 2019 / 2022 / 2026** です。2017 と 2019 は、棚卸しからホスト検証までを実機で確認済みで、レイアウト以降は未確認です。版ごとの違いは [scripts/VsVersions.psd1](scripts/VsVersions.psd1) の表にまとめてあり、新しい VS にはこの表に 1 行足して対応します（[RUNBOOK](docs/RUNBOOK.md#新しい-vs-に対応する)）。
 
 ## 使い方
 

@@ -551,6 +551,13 @@ function Invoke-Status {
         if ($null -eq $ve) { Add-Check '3 レイアウト' '--verify' 'INFO' '検証の結果が記録されていない (-SkipVerify か、記録する前のレイアウト)' }
         elseif ($ve -ne 0) { Add-Check '3 レイアウト' '--verify' 'FAIL' "exit=$ve。--fix で修復するか、run.cmd <名前> Layout で作り直す" }
         else { Add-Check '3 レイアウト' '--verify' 'OK' 'exit=0' }
+        # MissingComponents: カタログに無い (= 黙って入らない) ID。無いか null なら照合していない
+        # (if 式で受けると空の配列が $null になるので、プロパティを直接見る)
+        $mcProp = $m.PSObject.Properties['MissingComponents']
+        $mc = @(); if ($mcProp -and $null -ne $mcProp.Value) { $mc = @($mcProp.Value) }
+        if (-not $mcProp -or $null -eq $mcProp.Value) { Add-Check '3 レイアウト' 'カタログとの照合' 'INFO' 'コンポーネント ID の照合結果が記録されていない (Catalog.json が無いか、記録する前のレイアウト)' }
+        elseif ($mc.Count) { Add-Check '3 レイアウト' 'カタログとの照合' 'FAIL' "カタログに無い ID (入らない): $($mc -join ', ')。build.vsconfig を直して run.cmd <名前> Layout" }
+        else { Add-Check '3 レイアウト' 'カタログとの照合' 'OK' "$(@($m.Components).Count) 件すべてあり" }
         Add-Check '3 レイアウト' 'ISO' $(if (Test-Path "$($cfg.LayoutPath).iso") { 'OK' } else { 'TODO' }) "$($cfg.LayoutPath).iso"
     } else { Add-Check '3 レイアウト' 'レイアウト' 'FAIL' "layout-manifest.json がない: $($cfg.LayoutPath)" }
 

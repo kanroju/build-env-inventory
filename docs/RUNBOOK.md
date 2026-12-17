@@ -153,7 +153,7 @@ STATUS.md の「対応が必要なもの」に出たものを片づけます。�
 .\run.cmd <名前> Layout -Bootstrapper C:\VSLayout\vs_buildtools_<版>.exe -BootstrapperSha256 <ダウンロード URL の途中にある 64 桁>
 ```
 
-- 自動で行うこと: 署名が Microsoft Corporation の Valid であることの確認、SHA256 の照合（`-BootstrapperSha256` を付けたとき）、ブートストラッパーの版と仕様の VS の版の表示、レイアウトの作成と `--verify`（失敗すると STATUS.md で `FAIL`）、ISO の作成（Windows ADK の `oscdimg.exe` があるとき）、`work\<名前>\vm.pkrvars.hcl` の作成。
+- 自動で行うこと: 署名が Microsoft Corporation の Valid であることの確認、SHA256 の照合（`-BootstrapperSha256` を付けたとき）、ブートストラッパーの版と仕様の VS の版の表示、レイアウトの作成と `--verify`（失敗すると STATUS.md で `FAIL`）、コンポーネント ID とレイアウトのカタログの照合（無い ID があると `FAIL`。ブートストラッパーは無い ID を黙って飛ばして成功扱いにするため）、ISO の作成（Windows ADK の `oscdimg.exe` があるとき）、`work\<名前>\vm.pkrvars.hcl` の作成。
 - 作成先の既定は `C:\VSLayout\BuildTools_<版>\` と同名の `.iso` です。変えるときは `-LayoutPath` を付けます（`target.json` に記録されます）。
 - `oscdimg.exe` がなかった場合は、Windows ADK の Deployment Tools を入れて同じコマンドをもう一度実行すれば ISO も作られます。
 - MFCApplication1 では、6コンポーネント＋言語パック ja-JP / en-US で 651 ファイル、1.99 GB でした。
@@ -225,10 +225,24 @@ VS の版ごとに違う値は、`scripts\VsVersions.psd1` の表だけに書い
 
 ## VS 2017 / 2019 の確認状況
 
-VS 2017 / 2019 の入った PC ではまだ実行していません。確認したのは、模擬の棚卸しデータからの仕様の生成と、Build Tools 2022 で v142 のプロジェクトをホスト検証まで通すことです。最初の実行では次を確認してください。
+**棚卸しからホスト検証まで（ステップ0〜2・4）は、実機で確認済みです**（2026-12-17）。VS 2026 / Build Tools 2022 / 2019 / 2017 を並べて入れた PC で、MFCApplication1 のコピーを使いました。
 
-- `.vsconfig` の書き出しが成功すること（STATUS.md の `summary.json` の行と `errors.log`）
-- レイアウトの作成でコンポーネント ID のエラーが出ないこと（VS 2017 / 2019 では `--config` の代わりに `--add` で渡しています）
+| | VS 2019 | VS 2017 |
+|---|---|---|
+| 入れたもの | Build Tools 16.11.65（16.11.38010.14） | Build Tools 15.9.87（15.9.38010.15） |
+| 対象 | `.sln`、v142、SDK 10.0.19041.0 | `.sln`、v141、SDK 10.0.19041.0、C++17 |
+| 使われた cl / link | 19.29.30159 / 14.29.30159（MSVC 14.29.30133） | 19.16.27054 / 14.16.27054（MSVC 14.16.27023） |
+| ホスト検証 | 4 構成とも `Match` | 4 構成とも `Match` |
+| `build.vsconfig` | VCTools、VC.Tools.x86.x64、CoreBuildTools、ATL、ATLMFC、Windows10SDK.19041 | 同じ |
+
+- `-VsVersion` で選んだ版の MSBuild と cl.exe が使われ、仕様の範囲（`[16.11,16.12)` / `[15.9,15.10)`）、VS 2017 の `VsVersionMatchPrefix = 15.9` と固定リンクも想定どおり出ました。ガード `BuildEnvGuard` は MSBuild 15.9 でも動きます。
+- **VS 2017 の SDK**: 今の 15.9 のカタログには `Windows10SDK.17763` が無く、`19041` があります。ブートストラッパーはカタログに無い ID を**黙って飛ばし、終了コード 0 で終わります**（`%TEMP%\dd_installer_*.log` に `Cannot find package ... in product graph` とだけ出る）。そのため Layout はレイアウトの `Catalog.json` と照合し、無い ID があれば STATUS.md の「カタログとの照合」が `FAIL` になります。
+- **VS 2017 の C++ 言語標準**: VS 2017 は `stdcpp20` を受け付けません（棚卸しのビルドで `FAIL` になります）。
+
+まだ確認していないこと:
+
+- `.vsconfig` の書き出し（管理者でなかったので `-SkipVsConfigExport` を付けた）。STATUS.md の `summary.json` の行と `errors.log` を見てください。
+- レイアウトの作成（`--add` で渡す方法と、カタログとの照合）と、それ以降（ステップ5）。
 
 ---
 
