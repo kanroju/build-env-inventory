@@ -133,7 +133,7 @@ STATUS.md の「対応が必要なもの」に出たものを片づけます。�
   - `Locale` → `Image`（VM の言語とロケールは `vm.pkrvars.hcl` に自動で入ります）
 - `Image` にしたもの（Locale 以外）は、STATUS.md に `TODO` として残ります。`packer\deps\` に置き、`packer\deps\install.ps1` に手順を書きます。
 
-**仕様 `work\<名前>\spec\spec.md` の「要確認」** — STATUS.md にそのまま転記されます。VS の標準のツールセット（2017 = v141、2019 = v142、2022 = v143、2026 = v145）だけを使い、MSVC が1つなら、通常は「なし」です。
+**仕様 `work\<名前>\spec\spec.md` の「要確認」** — STATUS.md にそのまま転記されます。VS の標準のツールセット（2017 = v141、2019 = v142、2022 = v143、2026 = v145。`scripts\VsVersions.psd1` の `Toolset`）だけを使い、MSVC が1つなら、通常は「なし」です。
 
 **`build.vsconfig`**（任意）— `removed-components.txt` は、ビルドに使った VS から外したコンポーネントの一覧です。足りないものがあればステップ5の VM ビルドで失敗するので、そのときに `build.vsconfig` に戻します。
 
@@ -141,7 +141,7 @@ STATUS.md の「対応が必要なもの」に出たものを片づけます。�
 
 ## 3. オフラインレイアウト
 
-1. **ブートストラッパーを入手する**: VS のリリース履歴ページで、STATUS.md の「固定する版」の VS の行にある Build Tools のリンクからダウンロードします。
+1. **ブートストラッパーを入手する**: VS のリリース履歴ページで、STATUS.md の「固定する版」の VS の行にある Build Tools のリンクからダウンロードします（入手先は `spec.md` の「次にやること」にも出ます。元は `scripts\VsVersions.psd1` の `HistoryUrl` / `FixedBootstrapper`）。
    - VS 2026: https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-history
    - VS 2022: https://learn.microsoft.com/en-us/visualstudio/releases/2022/release-history
    - VS 2019: https://learn.microsoft.com/en-us/visualstudio/releases/2019/history
@@ -208,6 +208,18 @@ $env:PKR_VAR_admin_password = '<強いパスワード>'
 - STATUS.md の「5 VM」の全構成が `OK` なら、移行は完了です。
 
 ステップ4・5のスクリプト（`build-vm.pkr.hcl`、`Install-FromLayout.ps1`、`Invoke-VmBuild.ps1`、`run.ps1` の VmImage / VmBuild）はまだ実行していません。最初の実行では各段階の出力を確認しながら進めてください。
+
+---
+
+## 新しい VS に対応する
+
+VS の版ごとに違う値は、`scripts\VsVersions.psd1` の表だけに書いてあります。新しい VS が出たら、次の手順で対応します。
+
+1. 表に 1 行足す（例: `'2028' = @{ Major = 19; Toolset = 'v150'; HistoryUrl = '<リリース履歴のページ>' }`）。項目の意味は表の冒頭のコメントにあります。省略した項目は既定値（`.slnx` を開ける、`--config` で渡す、版は完全一致）になります。
+2. その VS が入った PC で `.\run.cmd <名前> -VsVersion 2028` を実行し、STATUS.md の 0〜4 が `OK` になることを確かめる。
+3. `Layout` を実行し、コンポーネント ID のエラーが出ないことを確かめる。ID の形が変わっていた場合は、表の項目を足すか `Step2-New-BuildSpec.ps1` を直す。
+
+表に無い版を `-VsVersion` に指定すると、対応している版の一覧を出して止まります。表に無い VS で棚卸しをすると、spec.md の「要確認」に表に足すよう出ます。
 
 ---
 

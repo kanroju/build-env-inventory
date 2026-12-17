@@ -42,6 +42,7 @@ param(
 $Lang = @($Lang -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'VsVersions.ps1')
 
 $Bootstrapper = (Resolve-Path $Bootstrapper).Path
 $vsconfig = Join-Path (Resolve-Path $SpecDir).Path 'build.vsconfig'
@@ -64,8 +65,9 @@ if (Test-Path $specFile) {
 # --- 2. レイアウト作成 ---------------------------------------------------------
 New-Item -ItemType Directory -Force -Path $LayoutPath | Out-Null
 # --passive: 進行状況は表示するが操作は求めない (付けないと完了画面を手で閉じるまで戻らない)
-# VS 2017 の資料には --layout と --config の併用がない (2019 は未確認) ので、コンポーネントを --add で渡す
-$what = if ($vsMajor -in 15, 16) { (Get-Content $vsconfig -Raw | ConvertFrom-Json).components | ForEach-Object { '--add', $_ } } else { '--config', "`"$vsconfig`"" }
+# VS 2017 の資料には --layout と --config の併用がない (2019 は未確認) ので、表の LayoutUsesAdd の版ではコンポーネントを --add で渡す
+$vsInfo = if ($vsMajor) { Get-VsInfo -Major $vsMajor }
+$what = if ($vsInfo -and $vsInfo.LayoutUsesAdd) { (Get-Content $vsconfig -Raw | ConvertFrom-Json).components | ForEach-Object { '--add', $_ } } else { '--config', "`"$vsconfig`"" }
 $argList = @('--layout', "`"$LayoutPath`"") + $what + @('--lang') + $Lang + @('--passive', '--wait')
 Write-Host "レイアウト作成中 (数GB、時間がかかります): $Bootstrapper $($argList -join ' ')"
 $p = Start-Process $Bootstrapper -ArgumentList $argList -Wait -PassThru

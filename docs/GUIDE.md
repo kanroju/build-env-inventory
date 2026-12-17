@@ -38,7 +38,7 @@ Copy-Item .\baseline-build\Release-x64\report.json   .\baseline\Release-x64.json
 
 ### Collect-BuildEnv.ps1 の詳細
 
-主なパラメーター: `-Solution` / `-Configuration` / `-Platform`（どちらも複数指定可）/ `-Target`（既定 `Rebuild`）/ `-VsVersion`（既定は最新の VS）/ `-OutputRoot` / `-RepoRoot`（既定は .sln のフォルダ）/ `-SkipBuild` / `-SkipVsConfigExport` / `-NoZip` / `-ExtraMSBuildArgs`
+主なパラメーター: `-Solution` / `-Configuration` / `-Platform`（どちらも複数指定可）/ `-Target`（既定 `Rebuild`）/ `-VsVersion`（既定は最新の VS。指定できる版は `scripts\VsVersions.psd1` の表のもの）/ `-OutputRoot` / `-RepoRoot`（既定は .sln のフォルダ）/ `-SkipBuild` / `-SkipVsConfigExport` / `-NoZip` / `-ExtraMSBuildArgs`
 
 設計方針:
 
