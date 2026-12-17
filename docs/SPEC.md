@@ -431,4 +431,4 @@ build-env-inventory が満たすべき振る舞いを、EARS（Easy Approach to 
 次の要求は、実機で動作を確認していません（README・RUNBOOK の記載による）。
 
 - §11、§12 のすべて（Install-FromLayout、Packer、VmImage、VmBuild）
-- VS 2017 / 2019 のうち、レイアウト以降と、.vsconfig の書き出しに関わる要求（LAY-104、LAY-111、COL の .vsconfig の書き出し、SPC-108 の `.Desktop`、INS-008 の 15.9）。棚卸しからホスト検証まで（CFG-006、COL-016、SPC-206 の VS 2017 など）は、2026-12-17 に実機で確認した（RUNBOOK「VS 2017 / 2019 の確認状況」）
+- VS 2017 / 2019 のうち、レイアウトからのインストール以降と、.vsconfig の書き出しに関わる要求（COL の .vsconfig の書き出し、SPC-108 の `.Desktop`、INS-008 の 15.9）。棚卸しからレイアウトの作成まで（CFG-006、COL-016、SPC-206 の VS 2017、LAY-104、LAY-111 など）は、2026-12-17 に実機で確認した（RUNBOOK「VS 2017 / 2019 の確認状況」）
